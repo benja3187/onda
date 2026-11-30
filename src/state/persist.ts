@@ -1,5 +1,6 @@
 import { get, set, del, keys } from 'idb-keyval';
-import { Segment, rescaleSegments } from '../audio/timeline';
+import { Project, ProjectV1, migrate, projectSourceIds } from '../project/model';
+import { rescaleProject } from '../project/ops';
 import { Source, putSource, getSource, clearSources } from '../audio/sources';
 
 /**
@@ -9,12 +10,6 @@ import { Source, putSource, getSource, clearSources } from '../audio/sources';
  * - Los sources que ya nadie usa se borran (ver `saveProject`).
  */
 
-export interface ProjectDoc {
-  version: 1;
-  name: string;
-  segments: Segment[];
-  sampleRate: number;
-}
 
 /**
  * Source guardado. Desde la 1R el audio va en TROZOS ("chunk:<id>:<n>") porque
@@ -105,7 +100,7 @@ async function deleteUnused(keep: Set<string>) {
  * Guarda el proyecto y los sources que siguen en uso (`keep`: lista actual,
  * deshacer/rehacer y portapapeles). Los demás se borran del dispositivo.
  */
-export function saveProject(doc: ProjectDoc, keep: Set<string>): Promise<void> {
+export function saveProject(doc: Project, keep: Set<string>): Promise<void> {
   // En fila: un autoguardado nunca se cruza con el anterior.
   const run = async () => {
     for (const id of keep) {
@@ -124,21 +119,24 @@ let queue: Promise<void> = Promise.resolve();
 export type Resampler = (ch: Float32Array[], fromRate: number, toRate: number) => Promise<Float32Array[]>;
 
 export interface LoadResult {
-  doc: ProjectDoc;
+  project: Project;
   /** Frecuencia original si hubo que re-muestrear, o null. */
   resampledFrom: number | null;
+  /** Versión con la que estaba guardado (1 = fase 1, se migró). */
+  fromVersion: number;
 }
 
 /**
- * Abre el proyecto guardado. Si se guardó con otra frecuencia de muestreo
- * (otro dispositivo, o el iPhone cambió de 44,1 a 48 kHz), re-muestrea los
- * sources a `targetRate`, reescala los segmentos y vuelve a guardar todo.
+ * Abre el proyecto guardado (v1 o v2; v1 se migra a v2). Si se guardó con otra
+ * frecuencia de muestreo (otro dispositivo, o el iPhone cambió de 44,1 a 48 kHz),
+ * re-muestrea los sources a `targetRate`, reescala posiciones y vuelve a guardar.
  */
 export async function loadProject(targetRate: number, resample: Resampler): Promise<LoadResult | null> {
-  let doc = (await get('project')) as ProjectDoc | undefined;
-  if (!doc) return null;
-  const ids = new Set(doc.segments.map((s) => s.sourceId));
-  const needs = doc.sampleRate !== targetRate;
+  const stored = (await get('project')) as ProjectV1 | Project | undefined;
+  if (!stored) return null;
+  let project = migrate(stored);
+  const ids = projectSourceIds(project);
+  const needs = project.sampleRate !== targetRate;
   const lengths = new Map<string, number>();
   for (const id of ids) {
     const s = (await get(`${SRC}${id}`)) as StoredSource | undefined;
@@ -148,24 +146,26 @@ export async function loadProject(targetRate: number, resample: Resampler): Prom
     if (s.sampleRate !== targetRate) channels = await resample(channels, s.sampleRate, targetRate);
     const src: Source = { id: s.id, name: s.name, sampleRate: targetRate, channels };
     putSource(src);
-    lengths.set(id, channels[0].length);
+    lengths.set(id, src.channels[0].length);
     if (s.sampleRate !== targetRate) {
       // Borrar la versión anterior (puede tener más trozos) y guardar la convertida
       await deleteUnused(new Set([...(await storedSourceIds()).keys()].filter((k) => k !== id)));
       await saveSource(src);
     } else saved.add(s.id);
   }
-  // Segmentos cuyo source no existe se descartan (evita una onda "fantasma" en silencio).
-  let segments = doc.segments.filter((s) => lengths.has(s.sourceId));
-  if (needs) segments = rescaleSegments(segments, targetRate / doc.sampleRate, (id) => lengths.get(id) ?? 0);
-  const from = needs ? doc.sampleRate : null;
-  if (needs || segments.length !== doc.segments.length) {
-    doc = { ...doc, segments, sampleRate: targetRate };
-    await set('project', doc);
+  // Clips cuyo source no existe se descartan (evita audio "fantasma" en silencio).
+  const missing = [...ids].some((id) => !lengths.has(id));
+  if (missing) {
+    project = {
+      ...project,
+      tracks: project.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => lengths.has(c.sourceId)) })),
+    };
   }
+  if (needs) project = rescaleProject(project, targetRate / project.sampleRate, (id) => lengths.get(id) ?? 0, targetRate);
+  if (needs || missing || stored.version !== 2) await set('project', project);
   // El historial de deshacer no se guarda: lo que no usa el proyecto ya no sirve.
   await deleteUnused(ids).catch(() => {});
-  return { doc, resampledFrom: from };
+  return { project, resampledFrom: needs ? stored.sampleRate : null, fromVersion: stored.version };
 }
 
 /** Borra el proyecto y todos los audios guardados. */
