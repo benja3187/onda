@@ -26,6 +26,7 @@ export const allSources = () => [...sources.values()];
 export const clearSources = () => {
   sources.clear();
   seen.clear();
+  levelsCache.clear();
 };
 
 /**
@@ -46,6 +47,7 @@ export function pruneSources(keep: Set<string>): string[] {
     if (!keep.has(id) && seen.has(id)) {
       sources.delete(id);
       seen.delete(id);
+      levelsCache.delete(id);
       removed.push(id);
     }
   }
@@ -80,9 +82,115 @@ export function renderSegments(segs: Segment[]): Float32Array[] {
   return out;
 }
 
+/* ---------- Caché de picos (tipo mipmap) ---------- */
+
+/** Un nivel guarda min/max (de ambos canales) por bloque de `block` muestras. */
+export interface PeakLevel {
+  block: number;
+  min: Float32Array;
+  max: Float32Array;
+}
+
+const BLOCKS = [256, 1024, 4096];
+const levelsCache = new Map<string, PeakLevel[]>();
+
+/** Construye los niveles 256 → 1024 → 4096 (cada uno a partir del anterior). */
+export function buildLevels(ch: Float32Array[]): PeakLevel[] {
+  const n = ch[0].length;
+  const levels: PeakLevel[] = [];
+  const b0 = BLOCKS[0];
+  const m0 = Math.ceil(n / b0);
+  const min = new Float32Array(m0);
+  const max = new Float32Array(m0);
+  for (let k = 0; k < m0; k++) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    const end = Math.min(n, (k + 1) * b0);
+    for (const c of ch) {
+      for (let i = k * b0; i < end; i++) {
+        const v = c[i];
+        if (v < lo) lo = v;
+        if (v > hi) hi = v;
+      }
+    }
+    min[k] = lo;
+    max[k] = hi;
+  }
+  levels.push({ block: b0, min, max });
+  for (let li = 1; li < BLOCKS.length; li++) {
+    const prev = levels[li - 1];
+    const f = BLOCKS[li] / prev.block;
+    const m = Math.ceil(prev.min.length / f);
+    const lmin = new Float32Array(m);
+    const lmax = new Float32Array(m);
+    for (let k = 0; k < m; k++) {
+      let lo = Infinity;
+      let hi = -Infinity;
+      const end = Math.min(prev.min.length, (k + 1) * f);
+      for (let j = k * f; j < end; j++) {
+        if (prev.min[j] < lo) lo = prev.min[j];
+        if (prev.max[j] > hi) hi = prev.max[j];
+      }
+      lmin[k] = lo;
+      lmax[k] = hi;
+    }
+    levels.push({ block: BLOCKS[li], min: lmin, max: lmax });
+  }
+  return levels;
+}
+
+/**
+ * Min/max EXACTO de las muestras [s0, s1) de un source: usa los bloques más
+ * grandes que caben enteros y resuelve los bordes con niveles más finos y,
+ * al final, con las muestras reales. Acumula en `acc`.
+ */
+export function rangeMinMax(
+  ch: Float32Array[],
+  levels: PeakLevel[],
+  s0: number,
+  s1: number,
+  acc: { lo: number; hi: number },
+  li = levels.length - 1,
+) {
+  if (s1 <= s0) return;
+  // Bajar de nivel hasta que quepa al menos un bloque entero
+  while (li >= 0) {
+    const B = levels[li].block;
+    const k0 = Math.ceil(s0 / B);
+    const k1 = Math.floor(s1 / B);
+    if (k1 > k0) {
+      const L = levels[li];
+      for (let k = k0; k < k1; k++) {
+        if (L.min[k] < acc.lo) acc.lo = L.min[k];
+        if (L.max[k] > acc.hi) acc.hi = L.max[k];
+      }
+      rangeMinMax(ch, levels, s0, k0 * B, acc, li - 1);
+      rangeMinMax(ch, levels, k1 * B, s1, acc, li - 1);
+      return;
+    }
+    li--;
+  }
+  for (const c of ch) {
+    for (let i = s0; i < s1; i++) {
+      const v = c[i];
+      if (v < acc.lo) acc.lo = v;
+      if (v > acc.hi) acc.hi = v;
+    }
+  }
+}
+
+function levelsFor(src: Source): PeakLevel[] {
+  let l = levelsCache.get(src.id);
+  if (!l) {
+    l = buildLevels(src.channels);
+    levelsCache.set(src.id, l);
+  }
+  return l;
+}
+
 /**
  * Picos min/max por columna de píxel para dibujar la forma de onda.
- * Recorre solo las muestras visibles, con un paso máximo para que sea rápido.
+ * Exacto a cualquier zoom (no se salta muestras) gracias a la caché de niveles.
  */
 export function peaks(
   segs: Segment[],
@@ -92,36 +200,36 @@ export function peaks(
 ): { min: Float32Array; max: Float32Array } {
   const min = new Float32Array(width);
   const max = new Float32Array(width);
-  // Índice de segmentos por posición
   const starts: number[] = [];
   let acc = 0;
   for (const s of segs) {
     starts.push(acc);
     acc += segLength(s);
   }
-  const step = Math.max(1, Math.floor(samplesPerPx / 64));
+  const useLevels = samplesPerPx >= BLOCKS[0];
+  const mm = { lo: 0, hi: 0 };
   let si = 0;
   for (let x = 0; x < width; x++) {
-    const a = Math.floor(viewStart + x * samplesPerPx);
-    const b = Math.floor(viewStart + (x + 1) * samplesPerPx);
-    let lo = 0;
-    let hi = 0;
-    for (let p = a; p < Math.max(b, a + 1); p += step) {
-      if (p < 0 || p >= acc) continue;
-      while (si < segs.length - 1 && starts[si + 1] <= p) si++;
-      while (si > 0 && starts[si] > p) si--;
-      const seg = segs[si];
-      const src = sources.get(seg.sourceId);
-      if (!src) continue;
-      const i = seg.start + (p - starts[si]);
-      const v0 = src.channels[0][i];
-      const v1 = src.channels[1][i];
-      const v = Math.abs(v0) > Math.abs(v1) ? v0 : v1;
-      if (v < lo) lo = v;
-      if (v > hi) hi = v;
+    const a = Math.max(0, Math.floor(viewStart + x * samplesPerPx));
+    const b = Math.min(acc, Math.max(a + 1, Math.floor(viewStart + (x + 1) * samplesPerPx)));
+    mm.lo = 0;
+    mm.hi = 0;
+    if (b > a) {
+      while (si < segs.length - 1 && starts[si + 1] <= a) si++;
+      while (si > 0 && starts[si] > a) si--;
+      // Recorre todos los segmentos que toca esta columna
+      for (let j = si; j < segs.length && starts[j] < b; j++) {
+        const seg = segs[j];
+        const src = sources.get(seg.sourceId);
+        if (!src) continue;
+        const s0 = seg.start + Math.max(0, a - starts[j]);
+        const s1 = seg.start + Math.min(segLength(seg), b - starts[j]);
+        if (useLevels) rangeMinMax(src.channels, levelsFor(src), s0, s1, mm);
+        else rangeMinMax(src.channels, [], s0, s1, mm);
+      }
     }
-    min[x] = lo;
-    max[x] = hi;
+    min[x] = mm.lo;
+    max[x] = mm.hi;
   }
   return { min, max };
 }
