@@ -190,6 +190,20 @@ export function Timeline(p: Props) {
       }
     });
 
+    // Fin del video de referencia: línea y zona sombreada después
+    if (project.video) {
+      const xv = toX(project.video.length);
+      if (xv < w) {
+        g.fillStyle = 'rgba(244,114,182,0.08)';
+        g.fillRect(Math.max(0, xv), RULER_H, w - Math.max(0, xv), h - RULER_H);
+      }
+      if (xv >= 0 && xv <= w) {
+        g.fillStyle = C.play;
+        g.fillRect(Math.round(xv), 0, 2, h);
+        g.fillText('fin del video', Math.round(xv) - 64, RULER_H + 10);
+      }
+    }
+
     // Marcadores
     for (const m of project.markers) {
       const x = toX(m.position);

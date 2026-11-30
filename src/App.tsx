@@ -3,11 +3,16 @@ import { Timeline } from './components/Timeline';
 import { Mixer } from './components/Mixer';
 import { ClipSheet } from './components/ClipSheet';
 import { EffectsPanel } from './components/EffectsPanel';
+import { SfxPanel } from './components/SfxPanel';
+import { MarkersPanel } from './components/MarkersPanel';
+import { VideoView } from './components/VideoView';
+import { readBackup, writeBackup } from './project/backup';
+import { newId } from './audio/timeline';
 import { AutoView } from './components/Timeline';
 import { timeStretch } from './audio/stretch';
 import { AutoTarget, automatableTargets, editLane, laneFor, targetInfo, targetKey } from './project/automation';
 import { engine, decodeFile, resampleChannels } from './audio/engine';
-import { addSource, getSource, pruneSources, sourceBytes } from './audio/sources';
+import { Source, addSource, getSource, pruneSources, sourceBytes } from './audio/sources';
 import * as fx from './audio/process';
 import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
 import { decodeErrorMessage } from './audio/formats';
@@ -27,10 +32,22 @@ import {
   trimToRange,
   updateClip,
   updateTrack,
+  addMarker,
+  nextMarker,
+  prevMarker,
 } from './project/ops';
 import { renderTrackRange, trimmedLength } from './project/render';
-import { RangeSel, historyOverBudget, initialState, liveSourceIds, reducer } from './state/history';
-import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
+import { RangeSel, historyOverBudget, initialState, liveSourceIds, liveVideoIds, reducer } from './state/history';
+import {
+  clearAll,
+  loadProject,
+  loadVideo,
+  replaceWithBackup,
+  requestPersistence,
+  saveErrorMessage,
+  saveProject,
+  saveVideo,
+} from './state/persist';
 
 /** iPhone/iPad (los iPad nuevos se presentan como Mac con pantalla táctil). */
 const isIOS =
@@ -64,6 +81,36 @@ const fmt = (samples: number, sr: number) => {
 
 const baseName = (f: string) => f.replace(/\.[^.]+$/, '');
 
+/** Duración (s) de un video, leyendo solo sus metadatos. */
+function videoDuration(f: File): Promise<number> {
+  return new Promise((resolve) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(f);
+    const done = (d: number) => {
+      URL.revokeObjectURL(url);
+      resolve(Number.isFinite(d) ? d : 0);
+    };
+    v.preload = 'metadata';
+    v.onloadedmetadata = () => done(v.duration);
+    v.onerror = () => done(0);
+    v.src = url;
+  });
+}
+
+/** Lee un archivo por partes (Safari no deja iterar `file.stream()` con for await). */
+async function* fileChunks(f: File): AsyncGenerator<Uint8Array> {
+  if (!f.stream) {
+    yield new Uint8Array(await f.arrayBuffer());
+    return;
+  }
+  const r = f.stream().getReader();
+  for (;;) {
+    const { value, done } = await r.read();
+    if (done) return;
+    yield value;
+  }
+}
+
 /** Solo cambió la mezcla (volumen, paneo, mute/solo, maestro), no los clips: se puede aplicar en vivo. */
 const sameClips = (a: Project, b: Project) =>
   a.tracks.length === b.tracks.length && a.tracks.every((t, i) => t.id === b.tracks[i].id && t.clips === b.tracks[i].clips);
@@ -86,6 +133,8 @@ export default function App() {
   const [ready, setReady] = useState<File | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
   const addIn = useRef<HTMLInputElement>(null);
+  const videoIn = useRef<HTMLInputElement>(null);
+  const backupIn = useRef<HTMLInputElement>(null);
   const loaded = useRef(false);
 
   const project = st.project;
@@ -203,7 +252,7 @@ export default function App() {
       const keep = liveSourceIds(st);
       // Los sources que nadie usa se liberan (su AudioBuffer se va con ellos).
       pruneSources(keep);
-      saveProject(st.project, keep).catch(async (e) => {
+      saveProject(st.project, keep, liveVideoIds(st)).catch(async (e) => {
         console.error(e);
         say(await saveErrorMessage(e), 6000);
       });
@@ -353,6 +402,120 @@ export default function App() {
     } catch (e) {
       console.error(e);
       say('No se pudo cambiar el tempo');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Pone un SFX en el cursor, en la pista SFX (la elegida si es SFX; si no, la primera; si no hay, una nueva). */
+  const insertSfx = (src: Source, label: string) => {
+    const target =
+      (track?.kind === 'sfx' ? track : null) ?? project.tracks.find((t) => t.kind === 'sfx') ?? newTrack('SFX', [], 'sfx');
+    const clip = newClip(src.id, 0, src.channels[0].length, st.cursor);
+    const exists = project.tracks.some((t) => t.id === target.id);
+    const tracks = exists
+      ? project.tracks.map((t) => (t.id === target.id ? { ...t, clips: [...t.clips, clip].sort((a, b) => a.position - b.position) } : t))
+      : [...project.tracks, { ...target, clips: [clip] }];
+    dispatch({ type: 'edit', label, project: { ...project, tracks }, selectedTrack: target.id, selectedClip: clip.id });
+    say(`${label.replace(/^Agregar /, '')} en ${fmt(st.cursor, sr)}`);
+  };
+
+  const jumpTo = (pos: number | null) => {
+    if (pos == null) return;
+    dispatch({ type: 'cursor', pos });
+    const viewEndNow = viewStart + width * spp;
+    if (pos < viewStart || pos > viewEndNow) setViewStart(clampView(pos - width * spp * 0.1));
+  };
+  const doAddMarker = () => dispatch({ type: 'edit', label: 'Agregar marcador', project: addMarker(project, st.cursor) });
+
+  // ---------- Video de referencia ----------
+  const importVideo = async (f: File | undefined) => {
+    if (!f) return;
+    await engine.unlock().catch(() => {});
+    setBusy({ label: 'Importando video…' });
+    try {
+      let track: Track | null = null;
+      let len = 0;
+      try {
+        const ch = await decodeFile(f);
+        const src = addSource(f.name, sr, ch);
+        len = src.channels[0].length;
+        track = newTrack(`${baseName(f.name)} (audio)`, [newClip(src.id, 0, len, 0)]);
+      } catch {
+        // Video sin sonido (o con un códec que el navegador no decodifica): solo la imagen
+      }
+      if (!len) len = Math.round((await videoDuration(f)) * sr);
+      if (!len) {
+        say('No pude leer ese video. Prueba con MP4 o MOV.', 5000);
+        return;
+      }
+      const ref = { id: newId('vid'), name: f.name, length: len };
+      await saveVideo(ref.id, f);
+      const base = project.tracks.length ? project : { ...project, name: baseName(f.name) };
+      dispatch({
+        type: 'edit',
+        label: 'Importar video',
+        project: { ...base, video: ref, tracks: track ? [...base.tracks, track] : base.tracks },
+        selectedTrack: track?.id ?? st.selectedTrack,
+      });
+      if (!hasAudio) fitAll(len);
+      say(track ? 'Video importado con su audio en una pista nueva' : 'Video importado (no tiene audio)', 3500);
+    } catch (e) {
+      console.error(e);
+      say(await saveErrorMessage(e), 6000);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // ---------- Respaldo .onda.zip ----------
+  const exportBackup = async () => {
+    setBusy({ label: 'Armando respaldo…', progress: 0 });
+    try {
+      const parts: Uint8Array[] = [];
+      const blob = project.video ? await loadVideo(project.video.id) : undefined;
+      await writeBackup(
+        project,
+        (id) => getSource(id),
+        project.video && blob ? { ref: project.video, type: blob.type || 'video/mp4', data: blob } : null,
+        (c) => parts.push(c),
+        (p) => setBusy((b) => (b ? { ...b, progress: p } : b)),
+      );
+      const file = new File(parts as BlobPart[], `${project.name || 'onda'}.onda.zip`, { type: 'application/zip' });
+      if (isIOS && navigator.canShare?.({ files: [file] })) setReady(file);
+      else downloadFile(file);
+    } catch (e) {
+      console.error(e);
+      say('No se pudo armar el respaldo');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const importBackup = async (f: File | undefined) => {
+    if (!f) return;
+    if (hasAudio && !window.confirm('¿Abrir el respaldo? Reemplaza el proyecto actual de este dispositivo.')) return;
+    engine.stop(false);
+    setPlaying(false);
+    setBusy({ label: 'Leyendo respaldo…' });
+    try {
+      const content = await readBackup(fileChunks(f));
+      setBusy({ label: 'Guardando…' });
+      await replaceWithBackup(
+        content.project,
+        content.sources,
+        content.video ? { id: content.video.ref.id, data: content.video.data } : null,
+      );
+      const res = await loadProject(engine.sampleRate, resampleChannels);
+      if (!res) throw new Error('Respaldo vacío');
+      dispatch({ type: 'load', project: res.project });
+      const len = projectLength(res.project);
+      setViewStart(0);
+      setSpp(Math.max(1, (len * 1.02) / width));
+      say(`Respaldo "${res.project.name}" abierto`, 3000);
+    } catch (e) {
+      console.error(e);
+      say(e instanceof Error && /Onda|Falta|WAV/.test(e.message) ? e.message : 'No pude leer ese respaldo', 5000);
     } finally {
       setBusy(null);
     }
@@ -517,8 +680,8 @@ export default function App() {
   };
 
   // ---------- Atajos de teclado (PC) ----------
-  const handlers = useRef({ togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate });
-  handlers.current = { togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate };
+  const handlers = useRef({ togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate, doAddMarker, jumpTo });
+  handlers.current = { togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate, doAddMarker, jumpTo };
   const stRef = useRef(st);
   stRef.current = st;
   useEffect(() => {
@@ -542,6 +705,9 @@ export default function App() {
       }
       else if (k === 'delete' || k === 'backspace') { e.preventDefault(); h.doDelete(); }
       else if (k === 's' && !mod) { h.doSplit(); }
+      else if (k === 'm' && !mod) { h.doAddMarker(); }
+      else if (k === ']') { h.jumpTo(nextMarker(stRef.current.project, stRef.current.cursor)); }
+      else if (k === '[') { h.jumpTo(prevMarker(stRef.current.project, stRef.current.cursor)); }
       else if (k === 'home') { dispatch({ type: 'cursor', pos: 0 }); setViewStart(0); }
       else if (k === 'escape') { dispatch({ type: 'select', sel: null }); dispatch({ type: 'selectClip', id: null }); }
     };
@@ -583,6 +749,8 @@ export default function App() {
           <button onClick={doNew}>Nuevo</button>
         </div>
         <input ref={fileIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'open'); e.target.value = ''; }} />
+        <input ref={videoIn} type="file" accept="video/*" hidden data-testid="video-in" onChange={(e) => { importVideo(e.target.files?.[0]); e.target.value = ''; }} />
+        <input ref={backupIn} type="file" accept=".zip,application/zip" hidden data-testid="backup-in" onChange={(e) => { importBackup(e.target.files?.[0]); e.target.value = ''; }} />
         <input ref={addIn} type="file" accept="audio/*,video/*" hidden multiple data-testid="add-track" onChange={(e) => { importFiles(e.target.files, 'tracks'); e.target.value = ''; }} />
       </header>
 
@@ -591,9 +759,22 @@ export default function App() {
           <div className="big">〰</div>
           <p><b>Toca para importar audio o video</b></p>
           <p className="muted">MP3, WAV, M4A, AAC, MP4, MOV… En PC también puedes arrastrar archivos aquí.</p>
+          <div className="empty-alt" onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => videoIn.current?.click()}>🎬 Empezar con un video</button>
+            <button onClick={() => backupIn.current?.click()}>📦 Abrir respaldo .onda.zip</button>
+          </div>
         </div>
       ) : (
         <>
+          {project.video && (
+            <VideoView
+              video={project.video}
+              sampleRate={sr}
+              playing={playing}
+              cursor={st.cursor}
+              onRemove={() => dispatch({ type: 'edit', label: 'Quitar video', project: { ...project, video: undefined } })}
+            />
+          )}
           {auto && autoTrack && (
             <div className="autobar" role="toolbar" aria-label="Automatización">
               <span className="ab-title">〽 {autoTrack.name}</span>
@@ -706,6 +887,11 @@ export default function App() {
               Toda la pista
             </button>
             <button onClick={() => dispatch({ type: 'select', sel: null })} disabled={!sel}>Quitar selección</button>
+            <span className="mk-nav">
+              <button onClick={() => jumpTo(prevMarker(project, st.cursor))} aria-label="Marcador anterior" title="Marcador anterior ([)">◀◆</button>
+              <button onClick={doAddMarker} aria-label="Agregar marcador" title="Marcador en el cursor (M)">◆</button>
+              <button onClick={() => jumpTo(nextMarker(project, st.cursor))} aria-label="Marcador siguiente" title="Marcador siguiente (])">◆▶</button>
+            </span>
           </div>
 
           <section>
@@ -763,6 +949,28 @@ export default function App() {
             />
           </section>
 
+          <details className="panel" open>
+            <summary>Efectos de sonido (SFX)</summary>
+            <SfxPanel
+              sampleRate={sr}
+              onInsert={insertSfx}
+              say={say}
+              setBusy={(label) => setBusy(label ? { label } : null)}
+            />
+          </details>
+
+          <details className="panel">
+            <summary>Marcadores ({project.markers.length})</summary>
+            <MarkersPanel
+              project={project}
+              cursor={st.cursor}
+              onEdit={(p, label) => dispatch({ type: 'edit', label, project: p })}
+              onPreview={(p) => dispatch({ type: 'preview', project: p })}
+              onCommit={(label) => dispatch({ type: 'commit', label })}
+              onJump={jumpTo}
+            />
+          </details>
+
           <section>
             <h3>Exportar mezcla</h3>
             <label className="check">
@@ -775,6 +983,27 @@ export default function App() {
             </div>
           </section>
         </>
+      )}
+
+      {hasAudio && (
+        <section>
+          <h3>Proyecto</h3>
+          <div className="grid two">
+            <button className="tool" onClick={() => videoIn.current?.click()}>
+              <span className="ico">🎬</span>
+              <span>{project.video ? 'Cambiar video' : 'Video de referencia'}</span>
+            </button>
+            <button className="tool" onClick={exportBackup}>
+              <span className="ico">📦</span>
+              <span>Guardar respaldo .onda.zip</span>
+            </button>
+            <button className="tool" onClick={() => backupIn.current?.click()}>
+              <span className="ico">📂</span>
+              <span>Abrir respaldo</span>
+            </button>
+          </div>
+          <p className="muted hint">El respaldo lleva todo (audios sin pérdida, efectos, automatización, marcadores y video) para pasarlo entre el iPhone y el PC.</p>
+        </section>
       )}
 
       <footer className="muted">
