@@ -6,6 +6,7 @@ import { EffectsPanel } from './components/EffectsPanel';
 import { SfxPanel } from './components/SfxPanel';
 import { MarkersPanel } from './components/MarkersPanel';
 import { StationPanel } from './components/StationPanel';
+import { AutomixPanel } from './components/AutomixPanel';
 import { VideoView } from './components/VideoView';
 import { readBackup, writeBackup } from './project/backup';
 import { newId } from './audio/timeline';
@@ -129,6 +130,7 @@ export default function App() {
   const [exportSel, setExportSel] = useState(false);
   const [snapOn, setSnapOn] = useState(true);
   const [stationOpen, setStationOpen] = useState(false);
+  const [automixOpen, setAutomixOpen] = useState(false);
   /** Automatización que se edita en la línea de tiempo (pista + parámetro), o null. */
   const [autoView, setAutoView] = useState<AutoView | null>(null);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
@@ -1010,6 +1012,28 @@ export default function App() {
             say={say}
             setBusy={setBusy}
             isIOS={isIOS}
+          />
+        )}
+      </details>
+
+      <details className="panel" open={automixOpen} onToggle={(e) => setAutomixOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>Automix (mezclar canciones)</summary>
+        {automixOpen && (
+          <AutomixPanel
+            project={project}
+            onApply={(p, label) => {
+              dispatch({ type: 'edit', label, project: p, selectedClip: null, sel: null, cursor: 0 });
+              setViewStart(0);
+              setSpp(Math.max(1, (projectLength(p) * 1.02) / width));
+            }}
+            onListen={async (from, to) => {
+              dispatch({ type: 'cursor', pos: from });
+              setViewStart(clampView(from - width * spp * 0.1));
+              await engine.play(st.project, from, to);
+              setPlaying(engine.playing);
+            }}
+            say={say}
+            setBusy={setBusy}
           />
         )}
       </details>

@@ -63,6 +63,8 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - **📦 Respaldo .onda.zip**: guarda TODO el proyecto (sin pérdida) para pasarlo entre el iPhone y el PC; 📂 lo abre.
 - **Estación PC** (en el PC, con `estacion\iniciar_estacion.bat` abierto): pega un link para descargar el audio, o
   elige un clip y sepáralo en stems (voz, batería, bajo…). Ver `estacion/README.md`.
+- **Automix**: agrega canciones (o usa las del proyecto), ordénalas y toca "Crear mix": transiciones en el beat,
+  con el tempo ajustado. Cada transición se puede escuchar, cambiar de estilo y editar a mano.
 - **Exportar** guarda la mezcla de todas las pistas (con la cola de reverb/delay al final).
 - **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
   "Guardar en Archivos".

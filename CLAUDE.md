@@ -8,7 +8,7 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 Responde y comenta el código en **español**.
 
 **Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fases 2 y 3 completas en el PC (ver `docs/REVISION_FASE2.md`
-y `docs/REVISION_FASE3.md`; faltan pruebas manuales en el iPhone). Lo siguiente es la *Fase 4 — Automix*.
+y `docs/REVISION_FASE3.md`; faltan pruebas manuales en el iPhone). Fase 4 (Automix) completa en el PC (`docs/REVISION_FASE4.md`). Lo siguiente es la *Fase 5 — Para redes*.
 Benja pidió avanzar sin esperar confirmación entre fases, sin pasar del 85 % del uso semanal.
 Tono: Signalsmith Stretch (MIT) en tiempo real; tempo como acción sobre el clip (cambia su largo).
 
@@ -47,6 +47,7 @@ onda/
 │  ├─ components/      Timeline (multipista, gestos, automatización), Mixer, ClipSheet, EffectsPanel,
 │  │                    SfxPanel, MarkersPanel, VideoView, StationPanel
 │  ├─ station/client.ts Cliente de la Estación (fetch con targetAddressSpace: 'loopback')
+│  ├─ automix/         analysis.ts (BPM, beats, Camelot, LUFS; puro, en worker), mix.ts (orden, plan, proyecto)
 │  └─ App.tsx          UI y acciones de edición
 ├─ tests/e2e/          Pruebas e2e con Playwright (miden el audio exportado); fixtures/clip.webm
 ├─ docs/               Revisiones de cada fase
@@ -80,7 +81,7 @@ onda/
       descargar audio desde links con yt-dlp; separación con CUDA (Demucs htdemucs / htdemucs_6s,
       modelos RoFormer vía `audio-separator`): 4 stems, 6 stems, batería por piezas, voz principal vs coros.
       La app en el PC se conecta a `http://localhost:<puerto>`; en iPhone se pasan archivos por iCloud/Archivos.
-- [ ] **Fase 4 — Automix**: análisis (BPM, beats/compases, tonalidad → Camelot, LUFS, secciones),
+- [x] **Fase 4 — Automix** (análisis propio en TS en vez de Essentia; tempo con Signalsmith):: análisis (BPM, beats/compases, tonalidad → Camelot, LUFS, secciones),
       transiciones alineadas a frases, time-stretch, EQ swap, estilos (crossfade, corte en beat, eco, sin voz),
       mix de playlist con orden automático.
 - [ ] **Fase 5 — Para redes**: ducking, presets de exportación (-14 LUFS para TikTok/Reels/YouTube),

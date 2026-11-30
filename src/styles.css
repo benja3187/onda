@@ -244,3 +244,14 @@ details.panel[open] > summary { margin-bottom: 10px; }
 .primary-btn { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
 .station .hint button { padding: 2px 8px; font-size: 12px; }
 .tl-group { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: -4px; }
+
+/* ---------- Automix ---------- */
+.automix { display: flex; flex-direction: column; gap: 8px; }
+.am-list, .am-trans { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 6px; }
+.am-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.am-name { flex: 1 1 140px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; font-size: 14px; }
+.am-info { flex-basis: 100%; font-size: 12px; order: 5; }
+.am-list button { padding: 3px 8px; }
+.am-opts { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px; color: var(--muted); }
+.am-opts label { display: flex; align-items: center; gap: 6px; }
+.am-trans li { border-left: 2px solid #2a6b61; padding-left: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
