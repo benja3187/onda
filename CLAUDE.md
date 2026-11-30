@@ -1,0 +1,69 @@
+# Onda — contexto para Claude Code
+
+Onda es un editor de audio **personal** de Benja (uso propio, no se publica para terceros).
+Uso principal: preparar audios para luego hacer videos (TikTok, Reels, YouTube).
+Dispositivos: **iPhone** (Safari, instalada como PWA) y **PC Windows** (Intel i7 + NVIDIA RTX).
+Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; el "servidor" pesado es el propio PC.
+
+Responde y comenta el código en **español**.
+
+**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Lo primero es la *Fase 1R — Revisión de la fase 1*.
+
+## Arquitectura
+
+```
+onda/
+├─ src/                 App PWA (React + Vite + TypeScript)
+│  ├─ audio/
+│  │  ├─ timeline.ts    Modelo NO destructivo: lista de segmentos (funciones puras, con tests)
+│  │  ├─ sources.ts     Audios originales en memoria, render de segmentos y picos para la onda
+│  │  ├─ engine.ts      Reproducción con Web Audio API (agenda un nodo por segmento) + decodificar archivos
+│  │  ├─ process.ts     Procesos sobre muestras (fades, ganancia, normalizar…); nunca mutan la entrada
+│  │  └─ encode.ts      Exportar WAV 16-bit y MP3 (lamejs)
+│  ├─ state/
+│  │  ├─ history.ts     Reducer del editor + deshacer/rehacer (guarda listas de segmentos)
+│  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval)
+│  ├─ components/Waveform.tsx   Canvas de la onda + capa de cursor/cabezal
+│  └─ App.tsx          UI y acciones de edición
+├─ estacion/            (Fase 3) Estación PC en Python: yt-dlp + separación de stems con CUDA
+└─ .github/workflows/deploy.yml  Publica en GitHub Pages en cada push a main
+```
+
+### Reglas de diseño (respétalas)
+1. **No destructivo.** Un `Source` nunca se modifica. Editar = cambiar la lista de `Segment`.
+   Procesar una selección = renderizarla, aplicar el proceso, crear un `Source` nuevo y reemplazar el rango.
+2. **Posiciones en muestras**, no segundos. Todos los sources se decodifican a la frecuencia del `AudioContext`.
+3. **Funciones puras** en `timeline.ts` y `process.ts`; cualquier operación nueva lleva test en Vitest.
+4. **Pensado para iPhone primero**: botones grandes, `pointer events`, sin hover obligatorio,
+   `engine.unlock()` dentro de un toque, cuidado con la memoria (≈85 MB por canción de 4 min decodificada).
+5. Sin backend ni servicios pagados. Lo que el navegador no pueda hacer va a la Estación PC.
+
+## Fases
+
+- [x] **Fase 1 — Base**: importar audio/video, onda con zoom, seleccionar, cortar, copiar, pegar, eliminar,
+      recortar, dividir, duplicar, unir archivos, deshacer/rehacer, fades, normalizar, ganancia, silenciar,
+      invertir, exportar WAV/MP3, autoguardado, PWA instalable y offline.
+- [ ] **Fase 2 — Edición pro**: multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
+      efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
+      automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
+      video de referencia sincronizado, marcadores, exportar/importar proyecto como .zip.
+- [ ] **Fase 3 — Estación PC** (`estacion/`, Python + FastAPI en localhost):
+      descargar audio desde links con yt-dlp; separación con CUDA (Demucs htdemucs / htdemucs_6s,
+      modelos RoFormer vía `audio-separator`): 4 stems, 6 stems, batería por piezas, voz principal vs coros.
+      La app en el PC se conecta a `http://localhost:<puerto>`; en iPhone se pasan archivos por iCloud/Archivos.
+- [ ] **Fase 4 — Automix**: análisis (BPM, beats/compases, tonalidad → Camelot, LUFS, secciones),
+      transiciones alineadas a frases, time-stretch, EQ swap, estilos (crossfade, corte en beat, eco, sin voz),
+      mix de playlist con orden automático.
+- [ ] **Fase 5 — Para redes**: ducking, presets de exportación (-14 LUFS para TikTok/Reels/YouTube),
+      quitar ruido, ajuste a la grilla, pulido.
+
+## Comandos
+- `npm run dev` — servidor local (también accesible desde el celular en la misma red, ver la URL "Network").
+- `npm test` — tests de la línea de tiempo.
+- `npm run build` — build de producción (incluye chequeo de tipos).
+
+## Notas iPhone
+- El interruptor de silencio del iPhone puede silenciar Web Audio: si no suena, revisarlo.
+- Safari puede borrar datos de sitios no usados; instalada en la pantalla de inicio está protegida,
+  pero igual hay que implementar respaldo .zip (fase 2).
+- Decodificar MP4/MOV para sacar el audio funciona en Safari y Chrome; WebM no en Safari.
