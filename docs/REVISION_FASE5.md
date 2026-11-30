@@ -99,8 +99,9 @@ Fecha: 30-11-2026.
   acciones se aplican en `src/asistente/acciones.ts` (puro): volumen, paneo, mute/solo, efectos con preset, quitar
   efectos, fades, ducking, destino, procesar (normalizar, quitar ruido o silencios, invertir, silenciar), renombrar,
   marcador y maestro. Todo queda como **un solo paso de deshacer**; lo que no se pudo se muestra con ⚠.
-- Ajuste del prompt con ejemplos: con 13 órdenes reales de prueba, **13 bien** (antes de los ejemplos, 4 de 9), en
-  1–3 s cada una (la primera ~3 s mientras carga el modelo).
+- Ajuste del prompt con ejemplos: de 9 órdenes de prueba, sin ejemplos acertó 4; con ejemplos, 8 (falló "baja la
+  música cuando hablo"). Con las variantes de ducking, 4 órdenes de control salieron bien (incluida esa). Cada orden
+  tarda 1–3 s (hasta ~8 s la primera, mientras carga el modelo).
 - Verificación: 7 tests unitarios de acciones, 4 de pytest del endpoint (falso Ollama), 2 e2e (orden → proyecto →
   deshacer; sin Estación).
 - [ ] Prueba manual: abrir la app publicada en Chrome con la Estación abierta, pedir 3–4 cosas reales y deshacer.
