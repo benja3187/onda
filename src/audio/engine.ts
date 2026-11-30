@@ -1,19 +1,20 @@
-import { Segment, segLength } from './timeline';
-import { getSource } from './sources';
+import { Project, projectLength } from '../project/model';
+import { Source, getSource, setSourceAdopter } from './sources';
+import { Graph, buildGraph, readPeak, updateMix } from './graph';
 
 /**
- * Motor de reproducción sobre Web Audio API.
- * Cada segmento se agenda como un AudioBufferSourceNode con su offset, así no
- * hay que "renderizar" la línea de tiempo para escucharla.
+ * Motor de reproducción: arma el grafo del proyecto (graph.ts) en el
+ * AudioContext y lo programa desde el cursor. Cada source vive UNA vez en
+ * memoria, dentro de su AudioBuffer.
  */
 class AudioEngine {
   private _ctx: AudioContext | null = null;
-  private nodes: AudioBufferSourceNode[] = [];
-  private buffers = new Map<string, AudioBuffer>();
+  private graph: Graph | null = null;
   private startedAt = 0;
   private startPos = 0;
   private endPos = 0;
   private endTimer: number | null = null;
+  private peakBuf = new Float32Array(1024);
   playing = false;
   onEnded: (() => void) | null = null;
 
@@ -34,71 +35,57 @@ class AudioEngine {
     if (this.ctx.state !== 'running') await this.ctx.resume();
   }
 
-  private bufferFor(sourceId: string): AudioBuffer | null {
-    const cached = this.buffers.get(sourceId);
-    if (cached) return cached;
-    const src = getSource(sourceId);
-    if (!src) return null;
-    const b = this.ctx.createBuffer(2, src.channels[0].length, src.sampleRate);
-    b.copyToChannel(src.channels[0] as Float32Array<ArrayBuffer>, 0);
-    b.copyToChannel(src.channels[1] as Float32Array<ArrayBuffer>, 1);
-    this.buffers.set(sourceId, b);
-    return b;
+  /**
+   * Convierte un source en AudioBuffer y reemplaza sus canales por los del
+   * buffer: el audio queda una sola vez en memoria.
+   */
+  adopt(src: Source) {
+    if (src.buffer) return;
+    const n = Math.max(1, src.channels[0].length);
+    const buf = this.ctx.createBuffer(2, n, src.sampleRate);
+    buf.copyToChannel(src.channels[0] as Float32Array<ArrayBuffer>, 0);
+    buf.copyToChannel(src.channels[1] as Float32Array<ArrayBuffer>, 1);
+    src.buffer = buf;
+    src.channels = [buf.getChannelData(0), buf.getChannelData(1)];
   }
 
-  forget(sourceId?: string) {
-    if (sourceId) this.buffers.delete(sourceId);
-    else this.buffers.clear();
-  }
+  getBuffer = (id: string) => getSource(id)?.buffer;
 
-  /** Reproduce la línea de tiempo desde `from` hasta `to` (muestras). */
-  async play(segs: Segment[], from: number, to?: number) {
+  /** Reproduce el proyecto desde `from` hasta `to` (muestras). */
+  async play(project: Project, from: number, to?: number) {
     await this.unlock();
     this.stop(false);
     const sr = this.sampleRate;
-    const ctx = this.ctx;
-    const when0 = ctx.currentTime + 0.05;
-    let t = 0;
-    let end = to ?? Infinity;
-    let total = 0;
-    for (const s of segs) total += segLength(s);
-    end = Math.min(end, total);
-    for (const s of segs) {
-      const len = segLength(s);
-      const a = Math.max(from, t);
-      const b = Math.min(end, t + len);
-      if (b > a) {
-        const buf = this.bufferFor(s.sourceId);
-        if (buf) {
-          const node = ctx.createBufferSource();
-          node.buffer = buf;
-          node.connect(ctx.destination);
-          node.start(when0 + (a - from) / sr, (s.start + (a - t)) / sr, (b - a) / sr);
-          this.nodes.push(node);
-        }
-      }
-      t += len;
-    }
+    const end = Math.min(to ?? Infinity, projectLength(project));
+    if (end <= from) return;
+    const when0 = this.ctx.currentTime + 0.05;
+    this.graph = buildGraph(this.ctx, project, from, end, when0, this.getBuffer, { meters: true });
     this.startedAt = when0;
     this.startPos = from;
     this.endPos = end;
     this.playing = true;
-    const ms = ((end - from) / sr) * 1000 + 80;
+    const ms = ((end - from) / sr) * 1000 + 120;
     this.endTimer = window.setTimeout(() => this.stop(true), ms);
+  }
+
+  /** Cambios de mezcla en vivo (volumen, paneo, mute/solo, maestro). */
+  mix(project: Project) {
+    if (this.graph) updateMix(this.graph, project);
+  }
+
+  /** Niveles pico (0..1) por pista y del maestro, para los medidores. */
+  levels(): { master: number; tracks: Map<string, number> } {
+    const tracks = new Map<string, number>();
+    if (!this.graph || !this.playing) return { master: 0, tracks };
+    for (const [id, n] of this.graph.tracks) if (n.meter) tracks.set(id, readPeak(n.meter, this.peakBuf));
+    return { master: this.graph.meter ? readPeak(this.graph.meter, this.peakBuf) : 0, tracks };
   }
 
   stop(notify = true) {
     if (this.endTimer) window.clearTimeout(this.endTimer);
     this.endTimer = null;
-    for (const n of this.nodes) {
-      try {
-        n.stop();
-      } catch {
-        /* ya detenido */
-      }
-      n.disconnect();
-    }
-    this.nodes = [];
+    this.graph?.dispose();
+    this.graph = null;
     const was = this.playing;
     this.playing = false;
     if (notify && was) this.onEnded?.();
@@ -113,6 +100,7 @@ class AudioEngine {
 }
 
 export const engine = new AudioEngine();
+setSourceAdopter((src) => engine.adopt(src));
 
 /**
  * Re-muestrea canales a otra frecuencia con OfflineAudioContext (calidad del navegador).
@@ -139,7 +127,10 @@ export async function resampleChannels(ch: Float32Array[], fromRate: number, toR
   return out;
 }
 
-/** Decodifica audio o video (extrae la pista de audio) a la frecuencia del proyecto. */
+/**
+ * Decodifica audio o video (extrae la pista de audio) a la frecuencia del proyecto.
+ * Devuelve los canales del AudioBuffer decodificado, sin copiarlos.
+ */
 export async function decodeFile(file: File): Promise<Float32Array[]> {
   const data = await file.arrayBuffer();
   const ctx = engine.ctx;
@@ -149,6 +140,6 @@ export async function decodeFile(file: File): Promise<Float32Array[]> {
     if (p && typeof (p as Promise<AudioBuffer>).catch === 'function') (p as Promise<AudioBuffer>).catch(rej);
   });
   const out: Float32Array[] = [];
-  for (let c = 0; c < buf.numberOfChannels; c++) out.push(buf.getChannelData(c).slice());
+  for (let c = 0; c < Math.min(2, buf.numberOfChannels); c++) out.push(buf.getChannelData(c));
   return out;
 }

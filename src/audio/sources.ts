@@ -5,21 +5,40 @@ export interface Source {
   id: string;
   name: string;
   sampleRate: number;
-  /** Siempre 2 canales (mono se duplica al importar). */
+  /**
+   * Siempre 2 canales (mono se duplica al importar). En el navegador son los
+   * datos del propio `buffer` (una sola copia del audio en memoria).
+   */
   channels: Float32Array[];
+  /** AudioBuffer listo para Web Audio (lo crea el motor al registrar el source). */
+  buffer?: AudioBuffer;
 }
 
 const sources = new Map<string, Source>();
 
-export function addSource(name: string, sampleRate: number, channels: Float32Array[]): Source {
-  const src: Source = { id: newId('src'), name, sampleRate, channels: toStereo(channels) };
-  sources.set(src.id, src);
+/**
+ * El motor se registra aquí para convertir cada source nuevo en un AudioBuffer
+ * y quedarse con UNA copia del audio (en los tests no hay Web Audio y no se usa).
+ */
+let adopt: ((src: Source) => void) | null = null;
+export const setSourceAdopter = (fn: (src: Source) => void) => (adopt = fn);
+
+export function addSource(name: string, sampleRate: number, channels: Float32Array[], id = newId('src')): Source {
+  const src: Source = { id, name, sampleRate, channels: toStereo(channels) };
+  putSource(src);
   return src;
 }
 
 export function putSource(src: Source) {
+  adopt?.(src);
   sources.set(src.id, src);
 }
+
+/** Bytes que ocupa un source en memoria (para el límite del historial). */
+export const sourceBytes = (id: string) => {
+  const s = sources.get(id);
+  return s ? s.channels[0].length * s.channels.length * 4 : 0;
+};
 
 export const getSource = (id: string) => sources.get(id);
 export const allSources = () => [...sources.values()];
@@ -56,7 +75,8 @@ export function pruneSources(keep: Set<string>): string[] {
 
 export function toStereo(ch: Float32Array[]): Float32Array[] {
   if (ch.length >= 2) return [ch[0], ch[1]];
-  return [ch[0], ch[0].slice()];
+  // Los canales nunca se modifican: compartir el mismo arreglo ahorra una copia.
+  return [ch[0], ch[0]];
 }
 
 /** Segmento que cubre un source completo. */

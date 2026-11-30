@@ -20,10 +20,10 @@ describe('pruneSources', () => {
     expect(getSource(b.id)).toBeDefined();
   });
 
-  it('mono se convierte en estéreo con copia independiente', () => {
+  it('mono se convierte en estéreo sin copiar', () => {
     const a = mk();
     expect(a.channels.length).toBe(2);
-    expect(a.channels[0]).not.toBe(a.channels[1]);
+    expect(a.channels[1]).toBe(a.channels[0]);
   });
 });
 
