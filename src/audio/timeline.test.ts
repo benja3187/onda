@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Segment, compact, insertAt, removeRange, replaceRange, sliceRange, splitAt, totalLength } from './timeline';
+import { Segment, compact, referencedSourceIds, insertAt, removeRange, replaceRange, sliceRange, splitAt, totalLength } from './timeline';
 
 const seg = (sourceId: string, start: number, end: number): Segment => ({ id: `${sourceId}${start}`, sourceId, start, end });
 const flat = (segs: Segment[]) => segs.map((s) => `${s.sourceId}:${s.start}-${s.end}`);
@@ -42,5 +42,12 @@ describe('timeline', () => {
   it('rangos fuera de límites se ajustan', () => {
     expect(flat(sliceRange(base, -10, 999))).toEqual(['A:0-100', 'B:0-50']);
     expect(sliceRange(base, 80, 40)).toEqual([]);
+  });
+});
+
+describe('referencedSourceIds', () => {
+  it('junta ids de todas las listas e ignora nulos', () => {
+    const ids = referencedSourceIds([[seg('A', 0, 1)], null, [seg('B', 0, 1), seg('A', 5, 9)], undefined]);
+    expect([...ids].sort()).toEqual(['A', 'B']);
   });
 });

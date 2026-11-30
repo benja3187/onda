@@ -117,3 +117,10 @@ export function boundaries(segs: Segment[]): number[] {
   }
   return out;
 }
+
+/** Ids de los sources que usa alguna de las listas (actual, historial, portapapeles…). */
+export function referencedSourceIds(lists: (Segment[] | null | undefined)[]): Set<string> {
+  const ids = new Set<string>();
+  for (const l of lists) if (l) for (const s of l) ids.add(s.sourceId);
+  return ids;
+}

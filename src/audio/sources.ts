@@ -23,7 +23,34 @@ export function putSource(src: Source) {
 
 export const getSource = (id: string) => sources.get(id);
 export const allSources = () => [...sources.values()];
-export const clearSources = () => sources.clear();
+export const clearSources = () => {
+  sources.clear();
+  seen.clear();
+};
+
+/**
+ * Sources que ya aparecieron al menos una vez en el estado del editor.
+ * Un source recién creado (p. ej. a mitad de una importación de varios archivos)
+ * todavía no está en ninguna lista, y no debe borrarse por eso.
+ */
+const seen = new Set<string>();
+
+/**
+ * Libera de memoria los sources que ya no usa nadie (`keep` = lista actual +
+ * deshacer/rehacer + portapapeles). Devuelve los ids eliminados.
+ */
+export function pruneSources(keep: Set<string>): string[] {
+  for (const id of keep) if (sources.has(id)) seen.add(id);
+  const removed: string[] = [];
+  for (const id of [...sources.keys()]) {
+    if (!keep.has(id) && seen.has(id)) {
+      sources.delete(id);
+      seen.delete(id);
+      removed.push(id);
+    }
+  }
+  return removed;
+}
 
 export function toStereo(ch: Float32Array[]): Float32Array[] {
   if (ch.length >= 2) return [ch[0], ch[1]];

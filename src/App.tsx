@@ -9,12 +9,13 @@ import {
   sliceRange,
   splitAt,
   totalLength,
+  referencedSourceIds,
 } from './audio/timeline';
-import { addSource, fullSegment, renderSegments } from './audio/sources';
+import { addSource, fullSegment, pruneSources, renderSegments } from './audio/sources';
 import * as fx from './audio/process';
 import { encodeMp3, encodeWav } from './audio/encode';
 import { initialState, reducer } from './state/history';
-import { clearAll, loadProject, requestPersistence, saveProject } from './state/persist';
+import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
 
 /** iPhone/iPad (los iPad nuevos se presentan como Mac con pantalla táctil). */
 const isIOS =
@@ -57,9 +58,9 @@ export default function App() {
   const hasAudio = total > 0;
   const sel = st.sel && st.sel[1] - st.sel[0] > 0 ? st.sel : null;
 
-  const say = (msg: string) => {
+  const say = (msg: string, ms = 2200) => {
     setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2200);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), ms);
   };
 
   // ---------- Vista ----------
@@ -103,12 +104,21 @@ export default function App() {
   useEffect(() => {
     if (!loaded.current) return;
     const t = window.setTimeout(() => {
-      saveProject({ version: 1, name, segments: st.segments, sampleRate: sr }).catch(() =>
-        say('No se pudo guardar (¿sin espacio?)'),
-      );
+      // Lo que se conserva: lo que suena ahora, lo que se puede deshacer/rehacer y el portapapeles.
+      const keep = referencedSourceIds([
+        st.segments,
+        st.clipboard,
+        ...st.past.map((h) => h.segments),
+        ...st.future.map((h) => h.segments),
+      ]);
+      for (const id of pruneSources(keep)) engine.forget(id);
+      saveProject({ version: 1, name, segments: st.segments, sampleRate: sr }, keep).catch(async (e) => {
+        console.error(e);
+        say(await saveErrorMessage(e), 6000);
+      });
     }, 800);
     return () => window.clearTimeout(t);
-  }, [st.segments, name, sr]);
+  }, [st.segments, st.past, st.future, st.clipboard, name, sr]);
 
   // ---------- Importar ----------
   const importFiles = async (fileList: FileList | null, mode: 'replace' | 'append') => {
