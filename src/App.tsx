@@ -1,26 +1,38 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Waveform } from './components/Waveform';
+import { useEffect, useReducer, useRef, useState } from 'react';
+import { Timeline } from './components/Timeline';
+import { Mixer } from './components/Mixer';
+import { ClipSheet } from './components/ClipSheet';
 import { engine, decodeFile, resampleChannels } from './audio/engine';
-import {
-  compact,
-  insertAt,
-  removeRange,
-  replaceRange,
-  sliceRange,
-  splitAt,
-  totalLength,
-  referencedSourceIds,
-} from './audio/timeline';
-import { addSource, fullSegment, pruneSources, renderSegments } from './audio/sources';
+import { addSource, getSource, pruneSources, sourceBytes } from './audio/sources';
 import * as fx from './audio/process';
 import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
 import { decodeErrorMessage } from './audio/formats';
-import { initialState, reducer } from './state/history';
+import { renderMix } from './audio/graph';
+import { Project, Track, emptyProject, newClip, newTrack, projectLength, trackLength } from './project/model';
+import {
+  compactTrack,
+  duplicateClip,
+  findClip,
+  insertClips,
+  removeClip,
+  removeRange,
+  replaceRange,
+  sliceTrack,
+  splitClip,
+  splitTrackAt,
+  trimToRange,
+  updateTrack,
+} from './project/ops';
+import { renderTrackRange } from './project/render';
+import { RangeSel, historyOverBudget, initialState, liveSourceIds, reducer } from './state/history';
 import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
 
 /** iPhone/iPad (los iPad nuevos se presentan como Mac con pantalla táctil). */
 const isIOS =
   /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+/** Audio que puede retener el historial de deshacer (ver history.historyOverBudget). */
+const HISTORY_BUDGET = (isIOS ? 400 : 1500) * 1024 * 1024;
 
 function downloadFile(file: File) {
   const url = URL.createObjectURL(file);
@@ -45,9 +57,14 @@ const fmt = (samples: number, sr: number) => {
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
 };
 
+const baseName = (f: string) => f.replace(/\.[^.]+$/, '');
+
+/** Solo cambió la mezcla (volumen, paneo, mute/solo, maestro), no los clips: se puede aplicar en vivo. */
+const sameClips = (a: Project, b: Project) =>
+  a.tracks.length === b.tracks.length && a.tracks.every((t, i) => t.id === b.tracks[i].id && t.clips === b.tracks[i].clips);
+
 export default function App() {
-  const [st, dispatch] = useReducer(reducer, initialState);
-  const [name, setName] = useState('Mi proyecto');
+  const [st, dispatch] = useReducer(reducer, undefined, () => initialState(engine.sampleRate));
   const [viewStart, setViewStart] = useState(0);
   const [spp, setSpp] = useState(1000); // muestras por píxel
   const [width, setWidth] = useState(300);
@@ -57,16 +74,21 @@ export default function App() {
   busyRef.current = busy;
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
+  const [snapOn, setSnapOn] = useState(true);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
   const [ready, setReady] = useState<File | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
-  const appendIn = useRef<HTMLInputElement>(null);
+  const addIn = useRef<HTMLInputElement>(null);
   const loaded = useRef(false);
 
-  const sr = engine.sampleRate;
-  const total = totalLength(st.segments);
+  const project = st.project;
+  const sr = project.sampleRate;
+  const total = projectLength(project);
   const hasAudio = total > 0;
-  const sel = st.sel && st.sel[1] - st.sel[0] > 0 ? st.sel : null;
+  const track = project.tracks.find((t) => t.id === st.selectedTrack) ?? null;
+  const sel: RangeSel | null = st.sel && st.sel.range[1] - st.sel.range[0] > 0 ? st.sel : null;
+  const selOnTrack = sel && track && sel.trackId === track.id ? sel.range : null;
+  const clipSel = st.selectedClip ? findClip(project, st.selectedClip) : null;
 
   const say = (msg: string, ms = 2200) => {
     setToast(msg);
@@ -74,20 +96,16 @@ export default function App() {
   };
 
   // ---------- Vista ----------
-  const fitAll = useCallback(
-    (len = total) => {
-      if (len <= 0) return;
-      setViewStart(0);
-      setSpp(Math.max(1, len / width));
-    },
-    [total, width],
-  );
+  const fitAll = (len = total) => {
+    if (len <= 0) return;
+    setViewStart(0);
+    setSpp(Math.max(1, (len * 1.02) / width));
+  };
 
-  const clampView = (start: number, s = spp) =>
-    Math.max(0, Math.min(start, Math.max(0, total - width * s * 0.5)));
+  const clampView = (start: number, s = spp) => Math.max(0, Math.min(start, Math.max(0, total - width * s * 0.5)));
 
   const zoom = (factor: number, anchor = st.cursor) => {
-    const maxSpp = Math.max(1, (total / width) * 1.2);
+    const maxSpp = Math.max(1, (Math.max(total, sr * 10) / width) * 1.2);
     const next = Math.max(1, Math.min(maxSpp, spp * factor));
     const ax = (anchor - viewStart) / spp;
     setSpp(next);
@@ -132,17 +150,13 @@ export default function App() {
     loadProject(engine.sampleRate, resampleChannels)
       .then((res) => {
         if (!res) return;
-        const { doc, resampledFrom } = res;
-        if (doc.segments.length) {
-          dispatch({ type: 'load', segments: doc.segments });
-          setName(doc.name);
-          const len = totalLength(doc.segments);
-          setSpp(Math.max(1, len / Math.max(300, window.innerWidth - 32)));
-        }
-        if (resampledFrom) {
-          const k = (r: number) => `${(r / 1000).toLocaleString('es')} kHz`;
-          say(`Proyecto convertido de ${k(resampledFrom)} a ${k(engine.sampleRate)}`, 4000);
-        }
+        const { project: p, resampledFrom, fromVersion } = res;
+        dispatch({ type: 'load', project: p });
+        const len = projectLength(p);
+        if (len > 0) setSpp(Math.max(1, (len * 1.02) / Math.max(300, window.innerWidth - 100)));
+        const k = (r: number) => `${(r / 1000).toLocaleString('es')} kHz`;
+        if (resampledFrom) say(`Proyecto convertido de ${k(resampledFrom)} a ${k(engine.sampleRate)}`, 4000);
+        else if (fromVersion === 1 && len > 0) say('Proyecto actualizado a multipista', 3000);
       })
       .catch((e) => {
         console.error(e);
@@ -154,68 +168,26 @@ export default function App() {
       });
   }, []);
 
-  // ---------- Autoguardado ----------
+  // ---------- Autoguardado + límite de memoria del historial ----------
   useEffect(() => {
     if (!loaded.current) return;
     const t = window.setTimeout(() => {
-      // Lo que se conserva: lo que suena ahora, lo que se puede deshacer/rehacer y el portapapeles.
-      const keep = referencedSourceIds([
-        st.segments,
-        st.clipboard,
-        ...st.past.map((h) => h.segments),
-        ...st.future.map((h) => h.segments),
-      ]);
-      for (const id of pruneSources(keep)) engine.forget(id);
-      saveProject({ version: 1, name, segments: st.segments, sampleRate: sr }, keep).catch(async (e) => {
+      const drop = historyOverBudget(st, sourceBytes, HISTORY_BUDGET);
+      if (drop > 0) {
+        dispatch({ type: 'dropPast', n: drop });
+        return; // el efecto vuelve a correr con el historial recortado
+      }
+      // Lo que se conserva: proyecto, deshacer/rehacer, cambio en curso y portapapeles.
+      const keep = liveSourceIds(st);
+      // Los sources que nadie usa se liberan (su AudioBuffer se va con ellos).
+      pruneSources(keep);
+      saveProject(st.project, keep).catch(async (e) => {
         console.error(e);
         say(await saveErrorMessage(e), 6000);
       });
     }, 800);
     return () => window.clearTimeout(t);
-  }, [st.segments, st.past, st.future, st.clipboard, name, sr]);
-
-  // ---------- Importar ----------
-  const importFiles = async (fileList: FileList | null, mode: 'replace' | 'append') => {
-    // Copiar antes de cualquier await: el FileList se vacía al resetear el <input>.
-    const files = fileList ? Array.from(fileList) : [];
-    if (!files.length) return;
-    await engine.unlock().catch(() => {});
-    setBusy({ label: 'Importando…' });
-    try {
-      let segs = mode === 'replace' ? [] : st.segments;
-      const errors: string[] = [];
-      // Si un archivo falla, se importan los demás y se explica cuál falló y por qué.
-      for (const [i, f] of files.entries()) {
-        if (files.length > 1) setBusy({ label: `Importando ${i + 1} de ${files.length}…` });
-        try {
-          const ch = await decodeFile(f);
-          const src = addSource(f.name, sr, ch);
-          segs = [...segs, fullSegment(src)];
-          if (mode === 'replace' && segs.length === 1) setName(f.name.replace(/\.[^.]+$/, ''));
-        } catch (e) {
-          console.error(e);
-          errors.push(decodeErrorMessage(f.name, f.type, isIOS));
-        }
-      }
-      const added = files.length - errors.length;
-      if (added > 0) {
-        dispatch({
-          type: 'edit',
-          label: mode === 'replace' ? 'Importar' : 'Agregar al final',
-          segments: segs,
-          cursor: 0,
-          sel: null,
-        });
-        const len = totalLength(segs);
-        setViewStart(0);
-        setSpp(Math.max(1, len / width));
-      }
-      if (errors.length) say(errors.join('\n'), 6000);
-      else say(mode === 'replace' ? 'Audio importado' : 'Audio agregado al final');
-    } finally {
-      setBusy(null);
-    }
-  };
+  }, [st]);
 
   // ---------- Edición ----------
   const need = (cond: unknown, msg: string) => {
@@ -223,60 +195,92 @@ export default function App() {
     return !!cond;
   };
 
+  /** Reemplaza una pista (compactando clips contiguos) y registra el paso. */
+  const editTrack = (
+    t: Track,
+    next: Track,
+    label: string,
+    extra: { cursor?: number; sel?: RangeSel | null; selectedClip?: string | null } = {},
+  ) => dispatch({ type: 'edit', label, project: updateTrack(project, t.id, () => compactTrack(next)), ...extra });
+
+  const needSel = () => need(selOnTrack, 'Selecciona una parte de una pista primero');
+
   const doCopy = () => {
-    if (!need(sel, 'Selecciona una parte primero')) return;
-    dispatch({ type: 'clipboard', segs: sliceRange(st.segments, sel![0], sel![1]) });
+    if (!needSel()) return;
+    dispatch({ type: 'clipboard', cb: sliceTrack(track!, selOnTrack![0], selOnTrack![1]) });
     say('Copiado');
   };
 
   const doCut = () => {
-    if (!need(sel, 'Selecciona una parte primero')) return;
-    const [a, b] = sel!;
-    dispatch({ type: 'clipboard', segs: sliceRange(st.segments, a, b) });
-    dispatch({ type: 'edit', label: 'Cortar', segments: compact(removeRange(st.segments, a, b)), cursor: a, sel: null });
+    if (!needSel()) return;
+    const [a, b] = selOnTrack!;
+    dispatch({ type: 'clipboard', cb: sliceTrack(track!, a, b) });
+    editTrack(track!, removeRange(track!, a, b), 'Cortar', { cursor: a, sel: null });
   };
 
   const doDelete = () => {
-    if (!need(sel, 'Selecciona una parte primero')) return;
-    const [a, b] = sel!;
-    dispatch({ type: 'edit', label: 'Eliminar', segments: compact(removeRange(st.segments, a, b)), cursor: a, sel: null });
+    if (!selOnTrack && clipSel) {
+      dispatch({ type: 'edit', label: 'Eliminar clip', project: removeClip(project, clipSel.clip.id), selectedClip: null });
+      return;
+    }
+    if (!needSel()) return;
+    const [a, b] = selOnTrack!;
+    editTrack(track!, removeRange(track!, a, b), 'Eliminar', { cursor: a, sel: null });
   };
 
   const doPaste = () => {
-    if (!need(st.clipboard?.length, 'No hay nada copiado')) return;
-    const clip = st.clipboard!;
-    const len = totalLength(clip);
-    if (sel) {
-      dispatch({ type: 'edit', label: 'Pegar (reemplazar)', segments: compact(replaceRange(st.segments, sel[0], sel[1], clip)), cursor: sel[0] + len, sel: [sel[0], sel[0] + len] });
+    const cb = st.clipboard;
+    if (!need(cb?.clips.length, 'No hay nada copiado')) return;
+    if (!need(track, 'Elige una pista')) return;
+    if (selOnTrack) {
+      const [a, b] = selOnTrack;
+      editTrack(track!, replaceRange(track!, a, b, cb!), 'Pegar (reemplazar)', {
+        cursor: a + cb!.length,
+        sel: { trackId: track!.id, range: [a, a + cb!.length] },
+      });
     } else {
-      dispatch({ type: 'edit', label: 'Pegar', segments: compact(insertAt(st.segments, st.cursor, clip)), cursor: st.cursor + len, sel: [st.cursor, st.cursor + len] });
+      const at = st.cursor;
+      editTrack(track!, insertClips(track!, at, cb!), 'Pegar', {
+        cursor: at + cb!.length,
+        sel: { trackId: track!.id, range: [at, at + cb!.length] },
+      });
     }
   };
 
   const doTrim = () => {
-    if (!need(sel, 'Selecciona lo que quieres conservar')) return;
-    dispatch({ type: 'edit', label: 'Recortar', segments: sliceRange(st.segments, sel![0], sel![1]), cursor: 0, sel: null });
-    setViewStart(0);
-    setSpp(Math.max(1, (sel![1] - sel![0]) / width));
+    if (!need(selOnTrack, 'Selecciona lo que quieres conservar')) return;
+    const [a, b] = selOnTrack!;
+    editTrack(track!, trimToRange(track!, a, b), 'Recortar', { cursor: 0, sel: null });
   };
 
   const doSplit = () => {
-    if (!need(st.cursor > 0 && st.cursor < total, 'Pon el cursor donde quieres dividir')) return;
-    dispatch({ type: 'edit', label: 'Dividir', segments: splitAt(st.segments, st.cursor) });
+    if (clipSel) {
+      const next = splitClip(project, clipSel.clip.id, st.cursor);
+      if (!need(next, 'Pon el cursor dentro del clip para dividirlo')) return;
+      dispatch({ type: 'edit', label: 'Dividir clip', project: next!, selectedClip: null });
+      return;
+    }
+    if (!need(track && st.cursor > 0 && st.cursor < trackLength(track), 'Pon el cursor donde quieres dividir')) return;
+    dispatch({ type: 'edit', label: 'Dividir', project: updateTrack(project, track!.id, (t) => splitTrackAt(t, st.cursor)) });
   };
 
   const doDuplicate = () => {
-    if (!need(sel, 'Selecciona una parte primero')) return;
-    const clip = sliceRange(st.segments, sel![0], sel![1]);
-    const len = sel![1] - sel![0];
-    dispatch({ type: 'edit', label: 'Duplicar', segments: compact(insertAt(st.segments, sel![1], clip)), sel: [sel![1], sel![1] + len], cursor: sel![1] });
+    if (!selOnTrack && clipSel) {
+      dispatch({ type: 'edit', label: 'Duplicar clip', project: duplicateClip(project, clipSel.clip.id) });
+      return;
+    }
+    if (!needSel()) return;
+    const [a, b] = selOnTrack!;
+    const cb = sliceTrack(track!, a, b);
+    editTrack(track!, insertClips(track!, b, cb), 'Duplicar', { sel: { trackId: track!.id, range: [b, b + cb.length] }, cursor: b });
   };
 
-  /** Aplica un proceso a la selección (o a todo si no hay selección). */
+  /** Aplica un proceso a la selección (o a toda la pista si no hay selección). */
   const applyFx = async (label: string, spec: fx.FxSpec) => {
-    if (!need(hasAudio, 'Importa un audio primero')) return;
-    const [a, b] = sel ?? [0, total];
-    const input = renderSegments(sliceRange(st.segments, a, b));
+    if (!need(track && trackLength(track) > 0, 'Elige una pista con audio')) return;
+    const t = track!;
+    const [a, b] = selOnTrack ?? [0, trackLength(t)];
+    const input = renderTrackRange(t, a, b, (id) => getSource(id)?.channels);
     let out: Float32Array[];
     // Trozos cortos: directo (más rápido que arrancar un worker). Largos: en el worker.
     if (b - a < sr * 10) out = fx.fxFromSpec(spec)(input, sr);
@@ -295,9 +299,67 @@ export default function App() {
         setBusy(null);
       }
     }
-    const src = addSource(`${label}`, sr, out);
-    dispatch({ type: 'edit', label, segments: compact(replaceRange(st.segments, a, b, [fullSegment(src)])), sel: sel ? [a, a + out[0].length] : null });
-    say(sel ? `${label} aplicado a la selección` : `${label} aplicado a todo`);
+    const src = addSource(label, sr, out);
+    const len = out[0].length;
+    const cb = { clips: [newClip(src.id, 0, len, 0)], length: len };
+    editTrack(t, replaceRange(t, a, b, cb), label, { sel: selOnTrack ? { trackId: t.id, range: [a, a + len] } : null });
+    say(selOnTrack ? `${label} aplicado a la selección` : `${label} aplicado a la pista`);
+  };
+
+  const patchTrack = (id: string, patch: Partial<Track>, label: string) =>
+    dispatch({ type: 'edit', label, project: updateTrack(project, id, (t) => ({ ...t, ...patch })) });
+
+  const removeTrack = (id: string) => {
+    const t = project.tracks.find((x) => x.id === id);
+    if (!t) return;
+    if (t.clips.length && !window.confirm(`¿Eliminar la pista "${t.name}"? (Puedes deshacerlo)`)) return;
+    dispatch({ type: 'edit', label: 'Eliminar pista', project: { ...project, tracks: project.tracks.filter((x) => x.id !== id) } });
+  };
+
+  // ---------- Importar ----------
+  /** 'open': proyecto nuevo con los archivos; 'tracks': una pista nueva por archivo, en el cursor. */
+  const importFiles = async (fileList: FileList | null, mode: 'open' | 'tracks') => {
+    // Copiar antes de cualquier await: el FileList se vacía al resetear el <input>.
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
+    await engine.unlock().catch(() => {});
+    setBusy({ label: 'Importando…' });
+    try {
+      const at = mode === 'open' ? 0 : st.cursor;
+      const tracks: Track[] = [];
+      const errors: string[] = [];
+      // Si un archivo falla, se importan los demás y se explica cuál falló y por qué.
+      for (const [i, f] of files.entries()) {
+        if (files.length > 1) setBusy({ label: `Importando ${i + 1} de ${files.length}…` });
+        try {
+          const ch = await decodeFile(f);
+          const src = addSource(f.name, sr, ch);
+          tracks.push(newTrack(baseName(f.name), [newClip(src.id, 0, src.channels[0].length, at)]));
+        } catch (e) {
+          console.error(e);
+          errors.push(decodeErrorMessage(f.name, f.type, isIOS));
+        }
+      }
+      // Ceder el hilo antes de dibujar: así copiar el audio y dibujar la onda no se suman en un solo bloqueo.
+      await new Promise((r) => setTimeout(r, 0));
+      if (tracks.length) {
+        if (mode === 'open') {
+          const p: Project = { ...emptyProject(baseName(files[0].name), sr), tracks };
+          dispatch({ type: 'edit', label: 'Abrir', project: p, cursor: 0, sel: null, selectedClip: null, selectedTrack: tracks[0].id });
+          const len = projectLength(p);
+          setViewStart(0);
+          setSpp(Math.max(1, (len * 1.02) / width));
+        } else {
+          const p = { ...project, tracks: [...project.tracks, ...tracks] };
+          dispatch({ type: 'edit', label: 'Agregar pista', project: p, selectedTrack: tracks[0].id, sel: null });
+          if (!hasAudio) fitAll(projectLength(p));
+        }
+      }
+      if (errors.length) say(errors.join('\n'), 6000);
+      else if (tracks.length) say(mode === 'open' ? 'Audio importado' : tracks.length > 1 ? 'Pistas agregadas' : 'Pista agregada');
+    } finally {
+      setBusy(null);
+    }
   };
 
   // ---------- Reproducción ----------
@@ -310,9 +372,9 @@ export default function App() {
       return;
     }
     if (!hasAudio) return;
-    const from = sel ? sel[0] : st.cursor >= total ? 0 : st.cursor;
-    await engine.play(st.segments, from, sel ? sel[1] : undefined);
-    setPlaying(true);
+    const from = sel ? sel.range[0] : st.cursor >= total ? 0 : st.cursor;
+    await engine.play(project, from, sel ? sel.range[1] : undefined);
+    setPlaying(engine.playing);
   };
 
   // Seguir el cabezal cuando sale de la vista
@@ -326,25 +388,39 @@ export default function App() {
     return () => window.clearInterval(id);
   });
 
-  // Si cambia la edición mientras suena, detener
+  // Mezcla en vivo; si cambian los clips mientras suena, detener
+  const lastProject = useRef(project);
   useEffect(() => {
-    if (engine.playing) {
+    const prev = lastProject.current;
+    lastProject.current = project;
+    if (!engine.playing || prev === project) return;
+    if (sameClips(prev, project)) engine.mix(project);
+    else {
       engine.stop(false);
       setPlaying(false);
     }
-  }, [st.segments]);
+  }, [project]);
 
   // ---------- Exportar ----------
   const doExport = async (kind: 'wav' | 'mp3') => {
     if (!need(hasAudio, 'No hay audio para exportar')) return;
-    const range = exportSel && sel ? sel : [0, total];
-    const ch = renderSegments(sliceRange(st.segments, range[0], range[1]));
+    const [a, b] = exportSel && sel ? sel.range : [0, total];
+    setBusy({ label: 'Mezclando…' });
+    let ch: Float32Array[];
+    try {
+      ch = await renderMix(project, a, b, engine.getBuffer);
+    } catch (e) {
+      console.error(e);
+      setBusy(null);
+      say('No se pudo mezclar el proyecto');
+      return;
+    }
     const label = kind === 'mp3' ? 'Creando MP3…' : 'Creando WAV…';
-    const job = encodeInWorker(kind, ch, sr, (p) => setBusy((b) => (b ? { ...b, progress: p } : b)));
+    const job = encodeInWorker(kind, ch, sr, (p) => setBusy((bz) => (bz ? { ...bz, progress: p } : bz)));
     setBusy({ label, progress: 0, cancel: job.cancel });
     try {
       const blob = await job.promise;
-      const fname = `${name || 'onda'}${exportSel && sel ? ' (selección)' : ''}.${kind}`;
+      const fname = `${project.name || 'onda'}${exportSel && sel ? ' (selección)' : ''}.${kind}`;
       const file = new File([blob], fname, { type: blob.type });
       // En iPhone/iPad, share() exige un toque reciente: como ya pasaron varios await,
       // mostramos un panel con un botón que el usuario toca para compartir.
@@ -378,15 +454,15 @@ export default function App() {
   const doNew = async () => {
     if (hasAudio && !window.confirm('¿Empezar un proyecto nuevo? Se borrará el actual de este dispositivo.')) return;
     engine.stop(false);
-    engine.forget();
     await clearAll();
-    dispatch({ type: 'load', segments: [] });
-    setName('Mi proyecto');
+    dispatch({ type: 'load', project: emptyProject('Mi proyecto', sr) });
   };
 
   // ---------- Atajos de teclado (PC) ----------
   const handlers = useRef({ togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate });
   handlers.current = { togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate };
+  const stRef = useRef(st);
+  stRef.current = st;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea') || busyRef.current) return;
@@ -400,17 +476,20 @@ export default function App() {
       else if (mod && k === 'c') { e.preventDefault(); h.doCopy(); }
       else if (mod && k === 'v') { e.preventDefault(); h.doPaste(); }
       else if (mod && k === 'd') { e.preventDefault(); h.doDuplicate(); }
-      else if (mod && k === 'a') { e.preventDefault(); dispatch({ type: 'select', sel: [0, totalLength(stRef.current.segments)] }); }
+      else if (mod && k === 'a') {
+        e.preventDefault();
+        const s = stRef.current;
+        const t = s.project.tracks.find((x) => x.id === s.selectedTrack);
+        if (t) dispatch({ type: 'select', sel: { trackId: t.id, range: [0, trackLength(t)] } });
+      }
       else if (k === 'delete' || k === 'backspace') { e.preventDefault(); h.doDelete(); }
       else if (k === 's' && !mod) { h.doSplit(); }
       else if (k === 'home') { dispatch({ type: 'cursor', pos: 0 }); setViewStart(0); }
-      else if (k === 'escape') { dispatch({ type: 'select', sel: null }); }
+      else if (k === 'escape') { dispatch({ type: 'select', sel: null }); dispatch({ type: 'selectClip', id: null }); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
-  const stRef = useRef(st);
-  stRef.current = st;
 
   // ---------- UI ----------
   const Btn = (p: { label: string; icon: string; onClick: () => void; disabled?: boolean; hint?: string }) => (
@@ -421,26 +500,32 @@ export default function App() {
   );
 
   const viewEnd = Math.max(0, total - width * spp);
+  const canRange = !!selOnTrack;
 
   return (
     <div
-      className="app"
+      className={`app${clipSel ? ' with-sheet' : ''}`}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        importFiles(e.dataTransfer.files, hasAudio ? 'append' : 'replace');
+        importFiles(e.dataTransfer.files, hasAudio ? 'tracks' : 'open');
       }}
     >
       <header>
         <div className="brand">〰 Onda</div>
-        <input className="pname" value={name} onChange={(e) => setName(e.target.value)} aria-label="Nombre del proyecto" />
+        <input
+          className="pname"
+          value={project.name}
+          onChange={(e) => dispatch({ type: 'rename', name: e.target.value })}
+          aria-label="Nombre del proyecto"
+        />
         <div className="hdr-actions">
           <button onClick={() => fileIn.current?.click()}>Abrir</button>
-          <button onClick={() => appendIn.current?.click()} disabled={!hasAudio}>+ Unir</button>
+          <button onClick={() => addIn.current?.click()} disabled={!hasAudio}>+ Pista</button>
           <button onClick={doNew}>Nuevo</button>
         </div>
-        <input ref={fileIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'replace'); e.target.value = ''; }} />
-        <input ref={appendIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'append'); e.target.value = ''; }} />
+        <input ref={fileIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'open'); e.target.value = ''; }} />
+        <input ref={addIn} type="file" accept="audio/*,video/*" hidden multiple data-testid="add-track" onChange={(e) => { importFiles(e.target.files, 'tracks'); e.target.value = ''; }} />
       </header>
 
       {!hasAudio ? (
@@ -451,15 +536,26 @@ export default function App() {
         </div>
       ) : (
         <>
-          <Waveform
-            segments={st.segments}
+          <Timeline
+            project={project}
             viewStart={viewStart}
             samplesPerPx={spp}
             cursor={st.cursor}
             sel={sel}
+            selectedTrack={st.selectedTrack}
+            selectedClip={st.selectedClip}
             playing={playing}
-            onCursor={(pos) => dispatch({ type: 'cursor', pos })}
+            snapOn={snapOn}
+            onCursor={(pos, trackId) => {
+              dispatch({ type: 'cursor', pos });
+              if (trackId) dispatch({ type: 'selectTrack', id: trackId });
+            }}
             onSelect={(s) => dispatch({ type: 'select', sel: s })}
+            onSelectTrack={(id) => dispatch({ type: 'selectTrack', id })}
+            onSelectClip={(id) => dispatch({ type: 'selectClip', id })}
+            onPreview={(p) => dispatch({ type: 'preview', project: p })}
+            onCommit={(label) => dispatch({ type: 'commit', label })}
+            onTrackPatch={patchTrack}
             onWidth={setWidth}
             onScroll={(d) => setViewStart((v) => clampView(v + d))}
             onZoom={zoom}
@@ -476,9 +572,10 @@ export default function App() {
           />
           <div className="info">
             <span>Cursor <b>{fmt(st.cursor, sr)}</b></span>
-            {sel && <span>Selección <b>{fmt(sel[1] - sel[0], sr)}</b></span>}
+            {sel && <span>Selección <b>{fmt(sel.range[1] - sel.range[0], sr)}</b></span>}
             <span>Total <b>{fmt(total, sr)}</b></span>
             <span className="zoom">
+              <button className={snapOn ? 'on' : ''} aria-pressed={snapOn} onClick={() => setSnapOn(!snapOn)} title="Imán: pega clips a bordes, cursor y marcadores">🧲</button>
               <button onClick={() => zoom(1 / 2)} aria-label="Acercar">＋</button>
               <button onClick={() => zoom(2)} aria-label="Alejar">－</button>
               <button onClick={() => fitAll()}>Ver todo</button>
@@ -488,27 +585,33 @@ export default function App() {
           <div className="transport">
             <button className="play" onClick={togglePlay}>{playing ? '❚❚ Pausa' : sel ? '▶ Selección' : '▶ Reproducir'}</button>
             <button onClick={() => { dispatch({ type: 'cursor', pos: 0 }); setViewStart(0); }}>⏮ Inicio</button>
-            <button onClick={() => dispatch({ type: 'select', sel: [0, total] })}>Todo</button>
+            <button
+              onClick={() => track && dispatch({ type: 'select', sel: { trackId: track.id, range: [0, trackLength(track)] } })}
+              disabled={!track}
+            >
+              Toda la pista
+            </button>
             <button onClick={() => dispatch({ type: 'select', sel: null })} disabled={!sel}>Quitar selección</button>
           </div>
 
           <section>
-            <h3>Editar</h3>
+            <h3>Editar {track ? `· ${track.name}` : ''}</h3>
             <div className="grid">
-              <Btn icon="✂" label="Cortar" onClick={doCut} disabled={!sel} hint="Ctrl+X" />
-              <Btn icon="⧉" label="Copiar" onClick={doCopy} disabled={!sel} hint="Ctrl+C" />
-              <Btn icon="📋" label="Pegar" onClick={doPaste} disabled={!st.clipboard} hint="Ctrl+V" />
-              <Btn icon="🗑" label="Eliminar" onClick={doDelete} disabled={!sel} hint="Supr" />
-              <Btn icon="⇤⇥" label="Recortar" onClick={doTrim} disabled={!sel} hint="Deja solo la selección" />
+              <Btn icon="✂" label="Cortar" onClick={doCut} disabled={!canRange} hint="Ctrl+X" />
+              <Btn icon="⧉" label="Copiar" onClick={doCopy} disabled={!canRange} hint="Ctrl+C" />
+              <Btn icon="📋" label="Pegar" onClick={doPaste} disabled={!st.clipboard} hint="Ctrl+V — en el cursor de la pista elegida" />
+              <Btn icon="🗑" label="Eliminar" onClick={doDelete} disabled={!canRange && !clipSel} hint="Supr" />
+              <Btn icon="⇤⇥" label="Recortar" onClick={doTrim} disabled={!canRange} hint="Deja solo la selección" />
               <Btn icon="⟂" label="Dividir" onClick={doSplit} hint="S — divide en el cursor" />
-              <Btn icon="⧺" label="Duplicar" onClick={doDuplicate} disabled={!sel} hint="Ctrl+D" />
+              <Btn icon="⧺" label="Duplicar" onClick={doDuplicate} disabled={!canRange && !clipSel} hint="Ctrl+D" />
               <Btn icon="↶" label="Deshacer" onClick={() => dispatch({ type: 'undo' })} disabled={!st.past.length} hint="Ctrl+Z" />
               <Btn icon="↷" label="Rehacer" onClick={() => dispatch({ type: 'redo' })} disabled={!st.future.length} hint="Ctrl+Y" />
             </div>
+            <p className="muted hint">Mantén presionado un clip para seleccionarlo y moverlo. Con el clip elegido, arrastra sus bordes para recortarlo.</p>
           </section>
 
           <section>
-            <h3>Procesar {sel ? 'selección' : 'todo'}</h3>
+            <h3>Procesar {selOnTrack ? 'selección' : 'pista'}</h3>
             <div className="grid">
               <Btn icon="◢" label="Fade in" onClick={() => applyFx('Fade in', { name: 'fadeIn' })} />
               <Btn icon="◣" label="Fade out" onClick={() => applyFx('Fade out', { name: 'fadeOut' })} />
@@ -521,10 +624,22 @@ export default function App() {
           </section>
 
           <section>
-            <h3>Exportar</h3>
+            <h3>Mezclador</h3>
+            <Mixer
+              project={project}
+              selectedTrack={st.selectedTrack}
+              onPreview={(p) => dispatch({ type: 'preview', project: p })}
+              onCommit={(label) => dispatch({ type: 'commit', label })}
+              onSelectTrack={(id) => dispatch({ type: 'selectTrack', id })}
+              onRemoveTrack={removeTrack}
+            />
+          </section>
+
+          <section>
+            <h3>Exportar mezcla</h3>
             <label className="check">
               <input type="checkbox" checked={exportSel} onChange={(e) => setExportSel(e.target.checked)} disabled={!sel} />
-              Solo la selección
+              Solo el tiempo seleccionado (todas las pistas)
             </label>
             <div className="grid two">
               <button className="tool primary" onClick={() => doExport('wav')}>WAV (máxima calidad)</button>
@@ -537,6 +652,19 @@ export default function App() {
       <footer className="muted">
         {st.lastAction ? `Última acción: ${st.lastAction}` : 'Todo se guarda en este dispositivo.'}
       </footer>
+
+      {clipSel && (
+        <ClipSheet
+          project={project}
+          clip={clipSel.clip}
+          onPreview={(p) => dispatch({ type: 'preview', project: p })}
+          onCommit={(label) => dispatch({ type: 'commit', label })}
+          onSplit={doSplit}
+          onDuplicate={() => dispatch({ type: 'edit', label: 'Duplicar clip', project: duplicateClip(project, clipSel.clip.id) })}
+          onRemove={() => dispatch({ type: 'edit', label: 'Eliminar clip', project: removeClip(project, clipSel.clip.id), selectedClip: null })}
+          onClose={() => dispatch({ type: 'selectClip', id: null })}
+        />
+      )}
 
       {muteTip && (
         <div className="backdrop" onClick={() => setMuteTip(false)}>
@@ -577,4 +705,3 @@ export default function App() {
     </div>
   );
 }
-
