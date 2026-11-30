@@ -193,3 +193,12 @@ export function historyOverBudget(s: EditorState, sizeOf: (sourceId: string) => 
   while (n < s.past.length && bytes({ ...s, past: s.past.slice(n) }) > budget) n++;
   return n;
 }
+
+/** Videos que mantiene vivos el estado (proyecto e historial), para no borrarlos del dispositivo. */
+export function liveVideoIds(s: EditorState): Set<string> {
+  const ids = new Set<string>();
+  for (const p of [s.project, s.previewBase, ...s.past.map((h) => h.project), ...s.future.map((h) => h.project)]) {
+    if (p?.video) ids.add(p.video.id);
+  }
+  return ids;
+}

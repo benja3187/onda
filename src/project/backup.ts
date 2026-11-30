@@ -231,6 +231,7 @@ export async function readBackup(chunks: AsyncIterable<Uint8Array> | Iterable<Ui
     return parts;
   };
 
+  if (!files.has('onda.json')) throw new Error('Este archivo no es un respaldo de Onda (.onda.zip)');
   const manifest = JSON.parse(strFromU8(join(get('onda.json')))) as Manifest;
   if (manifest.format !== BACKUP_FORMAT) throw new Error('Este archivo no es un respaldo de Onda');
   const sources = manifest.sources.map((m) => {

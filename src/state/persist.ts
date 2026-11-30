@@ -2,6 +2,7 @@ import { get, set, del, keys } from 'idb-keyval';
 import { Project, ProjectV1, migrate, projectSourceIds } from '../project/model';
 import { rescaleProject } from '../project/ops';
 import { Source, putSource, getSource, clearSources } from '../audio/sources';
+import { newId } from '../audio/timeline';
 
 /**
  * Guardado local en IndexedDB (dentro del navegador, en tu dispositivo).
@@ -87,10 +88,11 @@ async function storedSourceIds(): Promise<Map<string, IDBValidKey[]>> {
   return byId;
 }
 
-/** Borra de IndexedDB los sources (y sus trozos) que no están en `keep`. */
+/** Borra de IndexedDB los sources (y sus trozos) que no están en `keep` ni en la biblioteca de SFX. */
 async function deleteUnused(keep: Set<string>) {
+  const lib = new Set((await listLibrary()).map((i) => i.sourceId));
   for (const [id, ks] of await storedSourceIds()) {
-    if (keep.has(id)) continue;
+    if (keep.has(id) || lib.has(id)) continue;
     for (const k of ks) await del(k);
     saved.delete(id);
   }
@@ -100,7 +102,7 @@ async function deleteUnused(keep: Set<string>) {
  * Guarda el proyecto y los sources que siguen en uso (`keep`: lista actual,
  * deshacer/rehacer y portapapeles). Los demás se borran del dispositivo.
  */
-export function saveProject(doc: Project, keep: Set<string>): Promise<void> {
+export function saveProject(doc: Project, keep: Set<string>, keepVideos: Set<string> = new Set()): Promise<void> {
   // En fila: un autoguardado nunca se cruza con el anterior.
   const run = async () => {
     for (const id of keep) {
@@ -109,6 +111,11 @@ export function saveProject(doc: Project, keep: Set<string>): Promise<void> {
     }
     await set('project', doc);
     await deleteUnused(keep);
+    // Videos que ya no usa el proyecto ni el historial
+    if (doc.video) keepVideos.add(doc.video.id);
+    for (const k of await keys()) {
+      if (typeof k === 'string' && k.startsWith(VIDEO) && !keepVideos.has(k.slice(VIDEO.length))) await del(k);
+    }
   };
   const p = queue.then(run, run);
   queue = p.catch(() => {});
@@ -168,13 +175,117 @@ export async function loadProject(targetRate: number, resample: Resampler): Prom
   return { project, resampledFrom: needs ? stored.sampleRate : null, fromVersion: stored.version };
 }
 
-/** Borra el proyecto y todos los audios guardados. */
+/** Borra el proyecto, sus audios y su video (la biblioteca de SFX se conserva). */
 export async function clearAll() {
-  for (const k of await keys()) {
-    if (typeof k === 'string' && (k.startsWith(SRC) || k.startsWith(CHUNK) || k === 'project')) await del(k);
+  const lib = new Set((await listLibrary()).map((i) => i.sourceId));
+  for (const [id, ks] of await storedSourceIds()) {
+    if (lib.has(id)) continue;
+    for (const k of ks) await del(k);
+    saved.delete(id);
   }
-  saved.clear();
+  for (const k of await keys()) {
+    if (typeof k === 'string' && (k.startsWith(VIDEO) || k === 'project')) await del(k);
+  }
   clearSources();
+}
+
+/* ---------- Video de referencia ---------- */
+
+const VIDEO = 'video:';
+
+/** El video se guarda tal cual (Blob): no se decodifica, así no ocupa memoria. */
+export const saveVideo = (id: string, data: Blob) => set(`${VIDEO}${id}`, data);
+export const loadVideo = (id: string) => get(`${VIDEO}${id}`) as Promise<Blob | undefined>;
+
+/* ---------- Biblioteca de SFX ---------- */
+
+const LIB = 'lib:';
+
+export interface LibraryItem {
+  id: string;
+  name: string;
+  tags: string[];
+  sourceId: string;
+  /** Duración en segundos (para mostrar sin cargar el audio). */
+  seconds: number;
+  createdAt: number;
+}
+
+export async function listLibrary(): Promise<LibraryItem[]> {
+  const out: LibraryItem[] = [];
+  for (const k of await keys()) {
+    if (typeof k === 'string' && k.startsWith(LIB)) {
+      const it = (await get(k)) as LibraryItem | undefined;
+      if (it) out.push(it);
+    }
+  }
+  return out.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Guarda un audio en la biblioteca (queda disponible para cualquier proyecto). */
+export async function addToLibrary(src: Source, name: string, tags: string[]): Promise<LibraryItem> {
+  await saveSource(src);
+  const item: LibraryItem = {
+    id: newId('lib'),
+    name,
+    tags,
+    sourceId: src.id,
+    seconds: src.channels[0].length / src.sampleRate,
+    createdAt: Date.now(),
+  };
+  await set(`${LIB}${item.id}`, item);
+  return item;
+}
+
+export const updateLibraryItem = (item: LibraryItem) => set(`${LIB}${item.id}`, item);
+
+/** Quita de la biblioteca (el audio se borra después si ningún proyecto lo usa). */
+export const removeFromLibrary = (id: string) => del(`${LIB}${id}`);
+
+/** Carga el audio de un SFX de la biblioteca en memoria (re-muestreado si hace falta). */
+export async function loadLibrarySource(item: LibraryItem, targetRate: number, resample: Resampler): Promise<Source | null> {
+  const loaded = getSource(item.sourceId);
+  if (loaded) return loaded;
+  const s = (await get(`${SRC}${item.sourceId}`)) as StoredSource | undefined;
+  if (!s) return null;
+  let channels = await readSource(s);
+  if (!channels) return null;
+  if (s.sampleRate !== targetRate) {
+    channels = await resample(channels, s.sampleRate, targetRate);
+    const src: Source = { id: s.id, name: s.name, sampleRate: targetRate, channels };
+    // Guardar convertido (así coincide con las posiciones de los clips que lo usen)
+    await deleteUnused(new Set([...(await storedSourceIds()).keys()].filter((k) => k !== s.id)));
+    putSource(src);
+    await saveSource(src);
+    return src;
+  }
+  const src: Source = { id: s.id, name: s.name, sampleRate: s.sampleRate, channels };
+  putSource(src);
+  saved.add(src.id);
+  return src;
+}
+
+/* ---------- Respaldo ---------- */
+
+/**
+ * Reemplaza el proyecto guardado por uno importado de un respaldo: guarda sus
+ * audios (en su frecuencia original) y su video; luego se abre con `loadProject`,
+ * que re-muestrea si hace falta.
+ */
+export async function replaceWithBackup(
+  project: Project,
+  sources: { id: string; name: string; sampleRate: number; channels: Float32Array[] }[],
+  video: { id: string; data: Blob } | null,
+) {
+  await clearAll();
+  for (const s of sources) {
+    // Se guardan sin pasar por el motor (no hace falta AudioBuffer todavía)
+    saved.delete(s.id);
+    await saveSource({ id: s.id, name: s.name, sampleRate: s.sampleRate, channels: [s.channels[0], s.channels[1] ?? s.channels[0]] });
+    saved.delete(s.id);
+  }
+  if (video) await saveVideo(video.id, video.data);
+  await set('project', project);
 }
 
 /** Pide al navegador que no borre los datos (importante en iPhone). */

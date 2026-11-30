@@ -108,6 +108,34 @@ class AudioEngine {
     if (notify && was) this.onEnded?.();
   }
 
+  private previewNode: AudioBufferSourceNode | null = null;
+
+  /** Escucha un audio suelto (SFX generado o de la biblioteca), sin tocar el proyecto. */
+  async preview(ch: Float32Array[], sampleRate: number) {
+    await this.unlock();
+    this.stopPreview();
+    const b = this.ctx.createBuffer(2, Math.max(1, ch[0].length), sampleRate);
+    b.copyToChannel(ch[0] as Float32Array<ArrayBuffer>, 0);
+    b.copyToChannel((ch[1] ?? ch[0]) as Float32Array<ArrayBuffer>, 1);
+    const n = this.ctx.createBufferSource();
+    n.buffer = b;
+    n.connect(this.ctx.destination);
+    n.start();
+    n.onended = () => {
+      if (this.previewNode === n) this.previewNode = null;
+    };
+    this.previewNode = n;
+  }
+
+  stopPreview() {
+    try {
+      this.previewNode?.stop();
+    } catch {
+      /* ya detenido */
+    }
+    this.previewNode = null;
+  }
+
   /** Posición actual de reproducción en muestras. */
   position(): number {
     if (!this.playing) return this.startPos;
