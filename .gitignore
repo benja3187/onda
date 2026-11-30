@@ -8,3 +8,6 @@ estacion/.venv/
 estacion/modelos/
 estacion/salida/
 __pycache__/
+# Playwright
+test-results/
+playwright-report/
