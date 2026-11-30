@@ -228,3 +228,19 @@ details.panel[open] > summary { margin-bottom: 10px; }
 .video-bar .muted { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .video-bar button { padding: 4px 10px; }
 .empty-alt { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+
+/* ---------- Estación PC ---------- */
+.station { display: flex; flex-direction: column; gap: 8px; }
+.st-status { margin: 0; font-size: 14px; }
+.st-status.ok { color: var(--accent); }
+.st-status.off { color: var(--muted); }
+.st-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.st-row input[type='url'] {
+  flex: 1; min-width: 180px; background: #1d212a; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 9px 10px; font-size: 15px;
+}
+.st-row select { flex: 1; }
+.st-row.small button { font-size: 13px; padding: 6px 10px; }
+.primary-btn { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.station .hint button { padding: 2px 8px; font-size: 12px; }
+.tl-group { font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: -4px; }

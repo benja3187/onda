@@ -5,6 +5,7 @@ import { ClipSheet } from './components/ClipSheet';
 import { EffectsPanel } from './components/EffectsPanel';
 import { SfxPanel } from './components/SfxPanel';
 import { MarkersPanel } from './components/MarkersPanel';
+import { StationPanel } from './components/StationPanel';
 import { VideoView } from './components/VideoView';
 import { readBackup, writeBackup } from './project/backup';
 import { newId } from './audio/timeline';
@@ -127,6 +128,7 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
   const [snapOn, setSnapOn] = useState(true);
+  const [stationOpen, setStationOpen] = useState(false);
   /** Automatización que se edita en la línea de tiempo (pista + parámetro), o null. */
   const [autoView, setAutoView] = useState<AutoView | null>(null);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
@@ -519,6 +521,18 @@ export default function App() {
     } finally {
       setBusy(null);
     }
+  };
+
+  /** Pistas que llegan de la Estación (descarga o stems). Al separar, silencia la pista original. */
+  const addTracks = (tracks: Track[], label: string, opts: { muteTrackId?: string; name?: string } = {}) => {
+    const base = project.tracks.length || !opts.name ? project : { ...project, name: opts.name };
+    let list = base.tracks.map((t) => (t.id === opts.muteTrackId ? { ...t, mute: true } : t));
+    // Los stems quedan justo debajo de la pista original
+    const at = opts.muteTrackId ? list.findIndex((t) => t.id === opts.muteTrackId) + 1 : list.length;
+    list = [...list.slice(0, at), ...tracks, ...list.slice(at)];
+    const p = { ...base, tracks: list };
+    dispatch({ type: 'edit', label, project: p, selectedTrack: tracks[0]?.id, selectedClip: null });
+    if (!hasAudio) fitAll(projectLength(p));
   };
 
   const patchTrack = (id: string, patch: Partial<Track>, label: string) =>
@@ -984,6 +998,21 @@ export default function App() {
           </section>
         </>
       )}
+
+      <details className="panel" open={stationOpen} onToggle={(e) => setStationOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>Estación PC (descargas y stems)</summary>
+        {stationOpen && (
+          <StationPanel
+            sampleRate={sr}
+            cursor={st.cursor}
+            clipSel={clipSel}
+            onAddTracks={addTracks}
+            say={say}
+            setBusy={setBusy}
+            isIOS={isIOS}
+          />
+        )}
+      </details>
 
       {hasAudio && (
         <section>

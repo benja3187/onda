@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Clip, Project, Track, audibleTracks, clipEnd, clipLength, clipSegment, dbToGain } from '../project/model';
+import { Clip, Project, Track, audibleTracks, clipEnd, clipLength, clipSegment, dbToGain, groupColor } from '../project/model';
 import { moveClip, snapCandidates, snapClipPosition, snap, trimClip, updateClip } from '../project/ops';
 import { RangeSel } from '../state/history';
 import { getSource, peaks } from '../audio/sources';
@@ -648,9 +648,14 @@ export function Timeline(p: Props) {
           <div
             key={t.id}
             className={`tl-head${t.id === p.selectedTrack ? ' on' : ''}`}
-            style={{ height: LANE_H }}
+            style={{ height: LANE_H, ...(t.group ? { borderLeft: `4px solid ${groupColor(t.group)}` } : {}) }}
             onClick={() => p.onSelectTrack(t.id)}
           >
+            {t.group && (
+              <span className="tl-group" style={{ color: groupColor(t.group) }} title={t.group}>
+                {t.group}
+              </span>
+            )}
             <span className="tl-name" title={t.name}>
               {t.name}
             </span>

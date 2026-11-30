@@ -48,6 +48,8 @@ export interface Track {
   clips: Clip[];
   /** Curvas de automatización (volumen, paneo, parámetros de efectos). Opcional: proyectos del Bloque A no la tienen. */
   automation?: AutoLane[];
+  /** Grupo (p. ej. los stems de una misma canción): se muestran juntos con el mismo color. */
+  group?: string;
 }
 
 export interface Marker {
@@ -118,6 +120,13 @@ export function projectSourceIds(p: Project): Set<string> {
 export function audibleTracks(p: Project): Track[] {
   const anySolo = p.tracks.some((t) => t.solo);
   return p.tracks.filter((t) => !t.mute && (!anySolo || t.solo));
+}
+
+/** Color estable para un grupo de pistas. */
+export function groupColor(group: string): string {
+  let h = 0;
+  for (const ch of group) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360} 70% 62%)`;
 }
 
 export const dbToGain = (db: number) => (db <= -60 ? 0 : Math.pow(10, db / 20));

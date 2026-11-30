@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Master, Project, Track } from '../project/model';
+import { Master, Project, Track, groupColor } from '../project/model';
 import { engine } from '../audio/engine';
 
 /**
@@ -64,7 +64,12 @@ export function Mixer({ project, selectedTrack, onPreview, onCommit, onSelectTra
   return (
     <div className="mixer">
       {project.tracks.map((t) => (
-        <div key={t.id} className={`mx-row${t.id === selectedTrack ? ' on' : ''}`} onClick={() => onSelectTrack(t.id)}>
+        <div
+          key={t.id}
+          className={`mx-row${t.id === selectedTrack ? ' on' : ''}`}
+          style={t.group ? { borderLeft: `4px solid ${groupColor(t.group)}` } : undefined}
+          onClick={() => onSelectTrack(t.id)}
+        >
           <div className="mx-top">
             <input
               className="mx-name"
