@@ -16,48 +16,88 @@ export interface ProjectDoc {
   sampleRate: number;
 }
 
+/**
+ * Source guardado. Desde la 1R el audio va en TROZOS ("chunk:<id>:<n>") porque
+ * Chromium no acepta registros de más de ~133 MB (una canción de 10 min estéreo
+ * pesa 230 MB) y porque copiar un registro enorme congela la interfaz.
+ * Las versiones antiguas guardaban `left`/`right` completos: se siguen leyendo.
+ */
 interface StoredSource {
   id: string;
   name: string;
   sampleRate: number;
-  /** Versiones antiguas guardaban ArrayBuffer; las nuevas guardan el Float32Array directo (una copia menos). */
-  left: ArrayBuffer | Float32Array;
-  right: ArrayBuffer | Float32Array;
+  length?: number;
+  chunks?: number;
+  left?: ArrayBuffer | Float32Array;
+  right?: ArrayBuffer | Float32Array;
+}
+
+interface StoredChunk {
+  l: Float32Array;
+  r: Float32Array;
 }
 
 const saved = new Set<string>();
 const SRC = 'src:';
+const CHUNK = 'chunk:';
+/** Muestras por trozo: 1 Mi muestras = 4 MB por canal. */
+export const CHUNK_SAMPLES = 1 << 20;
 
 const toF32 = (d: ArrayBuffer | Float32Array) => (d instanceof Float32Array ? d : new Float32Array(d));
+const chunkKey = (id: string, i: number) => `${CHUNK}${id}:${i}`;
 
 async function saveSource(src: Source) {
   if (saved.has(src.id)) return;
-  const doc: StoredSource = {
-    id: src.id,
-    name: src.name,
-    sampleRate: src.sampleRate,
-    // IndexedDB copia los datos al guardar (structured clone): no hace falta .slice().
-    left: src.channels[0],
-    right: src.channels[1],
-  };
-  await set(`${SRC}${src.id}`, doc);
+  const n = src.channels[0].length;
+  const chunks = Math.max(1, Math.ceil(n / CHUNK_SAMPLES));
+  for (let i = 0; i < chunks; i++) {
+    const a = i * CHUNK_SAMPLES;
+    const b = Math.min(n, a + CHUNK_SAMPLES);
+    // .slice(): un subarray se clonaría con TODO su buffer.
+    const chunk: StoredChunk = { l: src.channels[0].slice(a, b), r: src.channels[1].slice(a, b) };
+    await set(chunkKey(src.id, i), chunk);
+  }
+  // Los metadatos van al final: si existen, el audio está completo.
+  const meta: StoredSource = { id: src.id, name: src.name, sampleRate: src.sampleRate, length: n, chunks };
+  await set(`${SRC}${src.id}`, meta);
   saved.add(src.id);
 }
 
-/** Ids de sources guardados en IndexedDB. */
-async function storedSourceIds(): Promise<string[]> {
-  return (await keys())
-    .filter((k): k is string => typeof k === 'string' && k.startsWith(SRC))
-    .map((k) => k.slice(SRC.length));
+async function readSource(meta: StoredSource): Promise<Float32Array[] | null> {
+  if (meta.left && meta.right) return [toF32(meta.left), toF32(meta.right)]; // formato antiguo
+  if (meta.length == null || meta.chunks == null) return null;
+  const l = new Float32Array(meta.length);
+  const r = new Float32Array(meta.length);
+  for (let i = 0; i < meta.chunks; i++) {
+    const c = (await get(chunkKey(meta.id, i))) as StoredChunk | undefined;
+    if (!c) return null;
+    l.set(c.l, i * CHUNK_SAMPLES);
+    r.set(c.r, i * CHUNK_SAMPLES);
+  }
+  return [l, r];
 }
 
-/** Borra de IndexedDB los sources que no están en `keep`. */
+/** Ids de sources con algo guardado (metadatos o trozos sueltos). */
+async function storedSourceIds(): Promise<Map<string, IDBValidKey[]>> {
+  const byId = new Map<string, IDBValidKey[]>();
+  for (const k of await keys()) {
+    if (typeof k !== 'string') continue;
+    let id: string | null = null;
+    if (k.startsWith(SRC)) id = k.slice(SRC.length);
+    else if (k.startsWith(CHUNK)) id = k.slice(CHUNK.length, k.lastIndexOf(':'));
+    if (id == null) continue;
+    if (!byId.has(id)) byId.set(id, []);
+    byId.get(id)!.push(k);
+  }
+  return byId;
+}
+
+/** Borra de IndexedDB los sources (y sus trozos) que no están en `keep`. */
 async function deleteUnused(keep: Set<string>) {
-  for (const id of await storedSourceIds()) {
-    if (!keep.has(id)) {
-      await del(`${SRC}${id}`);
-      saved.delete(id);
-    }
+  for (const [id, ks] of await storedSourceIds()) {
+    if (keep.has(id)) continue;
+    for (const k of ks) await del(k);
+    saved.delete(id);
   }
 }
 
@@ -65,14 +105,21 @@ async function deleteUnused(keep: Set<string>) {
  * Guarda el proyecto y los sources que siguen en uso (`keep`: lista actual,
  * deshacer/rehacer y portapapeles). Los demás se borran del dispositivo.
  */
-export async function saveProject(doc: ProjectDoc, keep: Set<string>) {
-  for (const id of keep) {
-    const src = getSource(id);
-    if (src) await saveSource(src);
-  }
-  await set('project', doc);
-  await deleteUnused(keep);
+export function saveProject(doc: ProjectDoc, keep: Set<string>): Promise<void> {
+  // En fila: un autoguardado nunca se cruza con el anterior.
+  const run = async () => {
+    for (const id of keep) {
+      const src = getSource(id);
+      if (src) await saveSource(src);
+    }
+    await set('project', doc);
+    await deleteUnused(keep);
+  };
+  const p = queue.then(run, run);
+  queue = p.catch(() => {});
+  return p;
 }
+let queue: Promise<void> = Promise.resolve();
 
 export type Resampler = (ch: Float32Array[], fromRate: number, toRate: number) => Promise<Float32Array[]>;
 
@@ -96,13 +143,17 @@ export async function loadProject(targetRate: number, resample: Resampler): Prom
   for (const id of ids) {
     const s = (await get(`${SRC}${id}`)) as StoredSource | undefined;
     if (!s) continue;
-    let channels = [toF32(s.left), toF32(s.right)];
+    let channels = await readSource(s);
+    if (!channels) continue;
     if (s.sampleRate !== targetRate) channels = await resample(channels, s.sampleRate, targetRate);
     const src: Source = { id: s.id, name: s.name, sampleRate: targetRate, channels };
     putSource(src);
     lengths.set(id, channels[0].length);
-    if (s.sampleRate !== targetRate) await saveSource(src);
-    else saved.add(s.id);
+    if (s.sampleRate !== targetRate) {
+      // Borrar la versión anterior (puede tener más trozos) y guardar la convertida
+      await deleteUnused(new Set([...(await storedSourceIds()).keys()].filter((k) => k !== id)));
+      await saveSource(src);
+    } else saved.add(s.id);
   }
   // Segmentos cuyo source no existe se descartan (evita una onda "fantasma" en silencio).
   let segments = doc.segments.filter((s) => lengths.has(s.sourceId));
@@ -120,7 +171,7 @@ export async function loadProject(targetRate: number, resample: Resampler): Prom
 /** Borra el proyecto y todos los audios guardados. */
 export async function clearAll() {
   for (const k of await keys()) {
-    if (typeof k === 'string' && (k.startsWith(SRC) || k === 'project')) await del(k);
+    if (typeof k === 'string' && (k.startsWith(SRC) || k.startsWith(CHUNK) || k === 'project')) await del(k);
   }
   saved.clear();
   clearSources();
