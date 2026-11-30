@@ -16,6 +16,19 @@ import { encodeMp3, encodeWav } from './audio/encode';
 import { initialState, reducer } from './state/history';
 import { clearAll, loadProject, requestPersistence, saveProject } from './state/persist';
 
+/** iPhone/iPad (los iPad nuevos se presentan como Mac con pantalla táctil). */
+const isIOS =
+  /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+
+function downloadFile(file: File) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
 const fmt = (samples: number, sr: number) => {
   const t = Math.max(0, samples / sr);
   const m = Math.floor(t / 60);
@@ -33,6 +46,8 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
+  /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
+  const [ready, setReady] = useState<File | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
   const appendIn = useRef<HTMLInputElement>(null);
   const loaded = useRef(false);
@@ -242,19 +257,29 @@ export default function App() {
           : await encodeMp3(ch, sr, 192, (p) => setBusy(`Creando MP3… ${Math.round(p * 100)}%`));
       const fname = `${name || 'onda'}${exportSel && sel ? ' (selección)' : ''}.${kind}`;
       const file = new File([blob], fname, { type: blob.type });
-      // En iPhone, compartir permite "Guardar en Archivos"
-      if (navigator.canShare?.({ files: [file] }) && /iPhone|iPad|iPod/.test(navigator.userAgent)) {
-        await navigator.share({ files: [file], title: fname }).catch(() => {});
-      } else {
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = fname;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-      }
+      // En iPhone/iPad, share() exige un toque reciente: como ya pasaron varios await,
+      // mostramos un panel con un botón que el usuario toca para compartir.
+      if (isIOS && navigator.canShare?.({ files: [file] })) setReady(file);
+      else downloadFile(file);
+    } catch (e) {
+      console.error(e);
+      say('No se pudo exportar');
     } finally {
       setBusy(null);
+    }
+  };
+
+  const shareReady = async () => {
+    if (!ready) return;
+    try {
+      await navigator.share({ files: [ready], title: ready.name });
+      setReady(null);
+    } catch (e) {
+      // AbortError = el usuario cerró el menú; dejamos el panel abierto para reintentar.
+      if ((e as DOMException)?.name !== 'AbortError') {
+        console.error(e);
+        say('No se pudo compartir. Prueba "Descargar".');
+      }
     }
   };
 
@@ -421,6 +446,17 @@ export default function App() {
         {st.lastAction ? `Última acción: ${st.lastAction}` : 'Todo se guarda en este dispositivo.'}
       </footer>
 
+      {ready && (
+        <div className="backdrop" onClick={() => setReady(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Archivo listo">
+            <h4>Listo: {ready.name}</h4>
+            <p className="muted">{(ready.size / 1024 / 1024).toFixed(1)} MB. Toca para guardarlo en Archivos o enviarlo.</p>
+            <button className="tool primary" onClick={shareReady}>Guardar / Compartir</button>
+            <button onClick={() => downloadFile(ready)}>Descargar</button>
+            <button onClick={() => setReady(null)}>Cerrar</button>
+          </div>
+        </div>
+      )}
       {busy && <div className="busy">{busy}</div>}
       {toast && <div className="toast">{toast}</div>}
     </div>
