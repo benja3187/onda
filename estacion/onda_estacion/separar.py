@@ -45,11 +45,11 @@ class Modo:
 MODOS: dict[str, Modo] = {
     m.id: m
     for m in [
-        Modo("rapido4", "4 stems (rápido)", "Voz, batería, bajo y otros", (M_HTDEMUCS,)),
-        Modo("seis", "6 stems", "Suma guitarra y piano", (M_6S,)),
-        Modo("calidad6", "6 stems (máxima calidad)", "BS-Roformer: mejor, pero lento en 4 GB", (M_SW,)),
-        Modo("bateria", "Batería por piezas", "Bombo, caja, hi-hat, toms y platillos (+ voz, bajo, otros)", (M_HTDEMUCS, M_DRUMSEP)),
-        Modo("coros", "Voz principal y coros", "Voz principal, coros e instrumental", (M_HTDEMUCS, M_KARAOKE)),
+        Modo("rapido4", "4 stems (rápido)", "Voz, batería, bajo y otros · ~20 s", (M_HTDEMUCS,)),
+        Modo("seis", "6 stems", "Suma guitarra y piano · ~25 s", (M_6S,)),
+        Modo("calidad6", "6 stems (máxima calidad, lento)", "BS-Roformer · ~8 min por canción de 4 min", (M_SW,)),
+        Modo("bateria", "Batería por piezas", "Bombo, caja, hi-hat, toms y platillos (+ voz, bajo, otros) · ~2,5 min", (M_HTDEMUCS, M_DRUMSEP)),
+        Modo("coros", "Voz principal y coros (lento)", "Voz principal, coros e instrumental · ~7 min por canción de 4 min", (M_HTDEMUCS, M_KARAOKE)),
     ]
 }
 
@@ -103,11 +103,29 @@ def huella(archivo: Path) -> str:
 
 
 def duracion_wav(archivo: Path) -> float:
+    """Duración en segundos (WAV PCM o de 32 bits flotante, que `wave` no sabe leer)."""
     try:
         with wave.open(str(archivo), "rb") as w:
             return w.getnframes() / float(w.getframerate())
     except (wave.Error, OSError, EOFError):
+        pass
+    try:
+        import soundfile as sf
+
+        return float(sf.info(str(archivo)).duration)
+    except Exception:  # noqa: BLE001
         return 0.0
+
+
+# Segundos de proceso por segundo de audio, medidos en una RTX 2050 (4 GB) con una canción de 4 min.
+# Sirven para estimar el progreso hasta que la Estación se recalibra sola con tus canciones.
+VELOCIDAD_MEDIDA = {
+    M_HTDEMUCS: 0.075,
+    M_6S: 0.09,
+    M_DRUMSEP: 0.53,
+    M_KARAOKE: 1.65,
+    M_SW: 2.1,
+}
 
 
 def _sumar_wavs(archivos: list[Path], destino: Path) -> None:
@@ -150,7 +168,7 @@ def separar(cfg: Config, sep: Separador, entrada: Path, modo_id: str, avance: Av
         """Corre un modelo mostrando un progreso estimado (audio-separator no informa avance)."""
         destino = carpeta / sub
         destino.mkdir(exist_ok=True)
-        estimado = dur * cfg.velocidad.get(modelo, 1.0)
+        estimado = dur * cfg.velocidad.get(modelo, VELOCIDAD_MEDIDA.get(modelo, 1.0))
         inicio = time.time()
         listo = threading.Event()
         resultado: dict[str, Path] = {}
@@ -180,10 +198,11 @@ def separar(cfg: Config, sep: Separador, entrada: Path, modo_id: str, avance: Av
             cortos[n] = corto
         resultado = cortos
         # Recalibrar la estimación de velocidad (promedio móvil)
-        real = (time.time() - inicio) / dur
-        prev = cfg.velocidad.get(modelo)
-        cfg.velocidad[modelo] = real if prev is None else prev * 0.5 + real * 0.5
-        cfg.guardar()
+        if dur >= 30:  # los audios cortos tienen mucho costo fijo: no sirven para calibrar
+            real = (time.time() - inicio) / dur
+            prev = cfg.velocidad.get(modelo)
+            cfg.velocidad[modelo] = real if prev is None else prev * 0.5 + real * 0.5
+            cfg.guardar()
         return resultado
 
     base = correr(0, modo.modelos[0], entrada, "paso1")
@@ -215,7 +234,31 @@ def separar(cfg: Config, sep: Separador, entrada: Path, modo_id: str, avance: Av
         encoding="utf-8",
     )
     avance(1.0, "Listo")
+    limitar_cache(cfg, conservar=carpeta)
     return finales, False
+
+
+LIMITE_CACHE = 3 * 1024**3  # el disco C: está casi lleno: la caché no pasa de 3 GB
+
+
+def limitar_cache(cfg: Config, conservar: Path | None = None, limite: int = LIMITE_CACHE) -> int:
+    """Borra las separaciones más antiguas hasta que la caché quepa en `limite`. Devuelve los bytes liberados."""
+    carpetas = []
+    for d in cfg.cache.iterdir():
+        if d.is_dir():
+            tam = sum(f.stat().st_size for f in d.rglob("*") if f.is_file())
+            carpetas.append((d.stat().st_mtime, d, tam))
+    total = sum(t for _, _, t in carpetas)
+    liberado = 0
+    for _, d, tam in sorted(carpetas):
+        if total <= limite:
+            break
+        if conservar and d == conservar:
+            continue
+        shutil.rmtree(d, ignore_errors=True)
+        total -= tam
+        liberado += tam
+    return liberado
 
 
 def _buscar(stems: dict[str, Path], clave: str) -> Path:

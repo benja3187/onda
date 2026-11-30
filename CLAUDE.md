@@ -7,8 +7,9 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 
 Responde y comenta el código en **español**.
 
-**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fase 2 completa en el PC (ver `docs/REVISION_FASE2.md`;
-falta el criterio de aceptación en el iPhone). Lo siguiente es la *Fase 3 — Estación PC*.
+**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fases 2 y 3 completas en el PC (ver `docs/REVISION_FASE2.md`
+y `docs/REVISION_FASE3.md`; faltan pruebas manuales en el iPhone). Lo siguiente es la *Fase 4 — Automix*.
+Benja pidió avanzar sin esperar confirmación entre fases, sin pasar del 85 % del uso semanal.
 Tono: Signalsmith Stretch (MIT) en tiempo real; tempo como acción sobre el clip (cambia su largo).
 
 ## Arquitectura
@@ -44,11 +45,13 @@ onda/
 │  │  └─ persist.ts     IndexedDB: proyecto, audio en trozos de 4 MB, re-muestreo al abrir,
 │  │                    biblioteca de SFX ("lib:", sobrevive a Nuevo), video ("video:", Blob)
 │  ├─ components/      Timeline (multipista, gestos, automatización), Mixer, ClipSheet, EffectsPanel,
-│  │                    SfxPanel, MarkersPanel, VideoView
+│  │                    SfxPanel, MarkersPanel, VideoView, StationPanel
+│  ├─ station/client.ts Cliente de la Estación (fetch con targetAddressSpace: 'loopback')
 │  └─ App.tsx          UI y acciones de edición
 ├─ tests/e2e/          Pruebas e2e con Playwright (miden el audio exportado); fixtures/clip.webm
 ├─ docs/               Revisiones de cada fase
-├─ estacion/            (Fase 3) Estación PC en Python: yt-dlp + separación de stems con CUDA
+├─ estacion/            Estación PC (Python 3.12): FastAPI en 127.0.0.1:8765, yt-dlp, audio-separator (CUDA).
+│                       Entorno, modelos y caché en C:\OndaEstacion (FUERA de OneDrive; el disco C: está casi lleno)
 └─ .github/workflows/deploy.yml  Publica en GitHub Pages en cada push a main
 ```
 
@@ -73,7 +76,7 @@ onda/
       efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
       automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
       video de referencia sincronizado, marcadores, exportar/importar proyecto como .zip.
-- [ ] **Fase 3 — Estación PC** (`estacion/`, Python + FastAPI en localhost):
+- [x] **Fase 3 — Estación PC** (RTX 2050 4 GB: 4 stems en 18 s; Roformer lento): (`estacion/`, Python + FastAPI en localhost):
       descargar audio desde links con yt-dlp; separación con CUDA (Demucs htdemucs / htdemucs_6s,
       modelos RoFormer vía `audio-separator`): 4 stems, 6 stems, batería por piezas, voz principal vs coros.
       La app en el PC se conecta a `http://localhost:<puerto>`; en iPhone se pasan archivos por iCloud/Archivos.

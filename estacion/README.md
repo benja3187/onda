@@ -1,9 +1,32 @@
-# Estación PC (fase 3 — pendiente)
+# Estación PC de Onda
 
-Programa en Python que corre en tu PC Windows (RTX) y hace lo que el navegador no puede:
+Programa en Python que corre en tu PC (Windows + NVIDIA) y hace lo que el navegador no puede:
 
-- Descargar audio desde YouTube, TikTok, Instagram y otros con **yt-dlp**.
-- Separar stems con **CUDA**: 4 stems, 6 stems, batería por piezas, voz principal vs coros.
-- Exponer una API local (FastAPI en `http://localhost:8765`) que la app Onda usa en el PC.
+- **Descargar** audio desde YouTube, TikTok, Instagram y todo lo que soporte [yt-dlp](https://github.com/yt-dlp/yt-dlp).
+- **Separar stems con la GPU** con [audio-separator](https://github.com/nomadkaraoke/python-audio-separator):
+  4 stems (~20 s por canción en una RTX 2050), 6 stems, batería por piezas, voz principal frente a coros y 6 stems de
+  máxima calidad.
 
-Se construye en la fase 3. Para empezar, pídele a Claude Code: *"Implementemos la fase 3 de CLAUDE.md"*.
+## Instalar (una vez)
+
+1. Necesitas **Python 3.12** (python.org) y **FFmpeg** (`winget install Gyan.FFmpeg`).
+2. Doble clic en **`instalar.bat`**. Instala todo en `C:\OndaEstacion`, **fuera de OneDrive**, y ocupa unos 6 GB con
+   los modelos.
+   Para usar otra carpeta, define la variable de entorno `ONDA_ESTACION_DIR`.
+
+## Usar
+
+1. Doble clic en **`iniciar_estacion.bat`** y deja la ventana abierta.
+2. En Chrome, abre Onda → sección **"Estación PC"**. La primera vez Chrome pide permiso para acceder a la **red
+   local**: acéptalo.
+3. Pega un link para descargar, o elige un clip y toca **Separar clip**.
+
+Cada resultado también se copia a **`OneDrive\Onda Estación`**. En el iPhone: Onda → "Estación PC" →
+**"+ Stems desde Archivos"** → elige los archivos de la canción.
+
+## Detalles
+
+- API en `http://127.0.0.1:8765`, que solo se puede usar desde este PC. Los endpoints están en `onda_estacion/app.py`.
+- Prueba de velocidad: `C:\OndaEstacion\.venv\Scripts\python.exe -m onda_estacion.medir [archivo.wav] [modos…]`.
+- La caché de separaciones se limita sola a 3 GB y se puede vaciar desde la app.
+- Tests: `pip install -r requirements-dev.txt numpy soundfile && pip install --no-deps -e . && pytest`.

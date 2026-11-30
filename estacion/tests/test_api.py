@@ -251,3 +251,20 @@ def test_utilidades() -> None:
     assert nombre_stem("x_(Algo)_m.wav") == "Algo"
     assert nombre_seguro('a/b:c*?"<>|.') == "a_b_c______"
     assert es_link("https://youtu.be/x") and not es_link("ftp://x") and not es_link("hola")
+
+
+def test_limite_de_cache(tmp_path: Path) -> None:
+    import os
+
+    from onda_estacion.separar import limitar_cache
+
+    cfg = Config(base=tmp_path, salida=tmp_path / "s")
+    cfg.crear_carpetas()
+    for i, nombre in enumerate(["vieja", "media", "nueva"]):
+        d = cfg.cache / nombre
+        d.mkdir()
+        (d / "x.wav").write_bytes(b"0" * 1000)
+        os.utime(d, (1000 + i, 1000 + i))
+    liberado = limitar_cache(cfg, conservar=cfg.cache / "vieja", limite=1500)
+    assert liberado == 2000
+    assert sorted(p.name for p in cfg.cache.iterdir()) == ["vieja"]

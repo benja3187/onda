@@ -61,6 +61,8 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - **Marcadores**: ◆ o la tecla M agregan uno en el cursor; ◀◆ ◆▶ (o `[` `]`) saltan entre ellos.
 - **🎬 Video de referencia**: su audio va a una pista y el video se ve arriba, sincronizado.
 - **📦 Respaldo .onda.zip**: guarda TODO el proyecto (sin pérdida) para pasarlo entre el iPhone y el PC; 📂 lo abre.
+- **Estación PC** (en el PC, con `estacion\iniciar_estacion.bat` abierto): pega un link para descargar el audio, o
+  elige un clip y sepáralo en stems (voz, batería, bajo…). Ver `estacion/README.md`.
 - **Exportar** guarda la mezcla de todas las pistas (con la cola de reverb/delay al final).
 - **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
   "Guardar en Archivos".
