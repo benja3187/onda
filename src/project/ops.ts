@@ -267,3 +267,40 @@ export function compactTrack(t: Track): Track {
   }
   return out.length === t.clips.length ? t : { ...t, clips: out };
 }
+
+/* ---------- Marcadores ---------- */
+
+/** Agrega un marcador en `pos` con el siguiente nombre libre ("M1", "M2"…). */
+export function addMarker(p: Project, pos: number, name?: string): Project {
+  const used = new Set(p.markers.map((m) => m.name));
+  let n = p.markers.length + 1;
+  while (!name && used.has(`M${n}`)) n++;
+  const m = { id: newId('mk'), name: name ?? `M${n}`, position: Math.max(0, Math.round(pos)) };
+  return { ...p, markers: [...p.markers, m].sort((a, b) => a.position - b.position) };
+}
+
+export const renameMarker = (p: Project, id: string, name: string): Project => ({
+  ...p,
+  markers: p.markers.map((m) => (m.id === id ? { ...m, name } : m)),
+});
+
+export const moveMarker = (p: Project, id: string, pos: number): Project => ({
+  ...p,
+  markers: p.markers
+    .map((m) => (m.id === id ? { ...m, position: Math.max(0, Math.round(pos)) } : m))
+    .sort((a, b) => a.position - b.position),
+});
+
+export const removeMarker = (p: Project, id: string): Project => ({ ...p, markers: p.markers.filter((m) => m.id !== id) });
+
+/** Posición del marcador siguiente (estrictamente después de `pos`), o null. */
+export function nextMarker(p: Project, pos: number): number | null {
+  const m = p.markers.find((x) => x.position > pos + 1);
+  return m ? m.position : null;
+}
+
+/** Posición del marcador anterior (estrictamente antes de `pos`), o null. */
+export function prevMarker(p: Project, pos: number): number | null {
+  const before = p.markers.filter((x) => x.position < pos - 1);
+  return before.length ? before[before.length - 1].position : null;
+}
