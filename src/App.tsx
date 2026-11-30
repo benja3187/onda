@@ -7,6 +7,7 @@ import { SfxPanel } from './components/SfxPanel';
 import { MarkersPanel } from './components/MarkersPanel';
 import { StationPanel } from './components/StationPanel';
 import { AutomixPanel } from './components/AutomixPanel';
+import { Guide } from './components/Guide';
 import { RedesPanel } from './components/RedesPanel';
 import { SOCIAL, TEMPLATES, socialRange } from './redes/presets';
 import { longSilences } from './redes/dsp';
@@ -22,7 +23,7 @@ import * as fx from './audio/process';
 import { CancelledError, encodeInWorker, fxInWorker, measureInWorker, socialInWorker } from './audio/jobs';
 import { decodeErrorMessage } from './audio/formats';
 import { renderMix, structureKey, tailSamples } from './audio/graph';
-import { Project, SocialPreset, Track, emptyProject, newClip, newTrack, projectLength, trackLength } from './project/model';
+import { Project, SocialPreset, Track, emptyProject, groupColor, newClip, newTrack, projectLength, trackLength } from './project/model';
 import {
   compactTrack,
   duplicateClip,
@@ -120,6 +121,28 @@ async function* fileChunks(f: File): AsyncGenerator<Uint8Array> {
 const sameClips = (a: Project, b: Project) =>
   a.tracks.length === b.tracks.length && a.tracks.every((t, i) => t.id === b.tracks[i].id && t.clips === b.tracks[i].clips);
 
+/** Alturas de pista: más alta = onda más grande. */
+const ALTURAS = [
+  { h: 68, nombre: 'Normal' },
+  { h: 120, nombre: 'Grande' },
+  { h: 200, nombre: 'Enorme' },
+];
+const readNum = (key: string, def: number, allowed: number[]) => {
+  try {
+    const v = Number(localStorage.getItem(key));
+    return allowed.includes(v) ? v : def;
+  } catch {
+    return def;
+  }
+};
+const saveNum = (key: string, v: number) => {
+  try {
+    localStorage.setItem(key, String(v));
+  } catch {
+    /* sin almacenamiento: solo esta sesión */
+  }
+};
+
 export default function App() {
   const [st, dispatch] = useReducer(reducer, undefined, () => initialState(engine.sampleRate));
   const [viewStart, setViewStart] = useState(0);
@@ -132,6 +155,11 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
   const [snapOn, setSnapOn] = useState(true);
+  // Tamaño de la onda (se recuerda en este dispositivo)
+  const [laneH, setLaneH] = useState(() => readNum('onda.altura', 120, ALTURAS.map((a) => a.h)));
+  const [waveZoom, setWaveZoom] = useState(() => readNum('onda.ampliar', 1, [1, 2, 4]));
+  // Pestaña de stem: id de la pista que se ve sola (grande); null = todas
+  const [stemTab, setStemTab] = useState<string | null>(null);
   const [stationOpen, setStationOpen] = useState(false);
   const [automixOpen, setAutomixOpen] = useState(false);
   const [redesOpen, setRedesOpen] = useState(false);
@@ -168,6 +196,9 @@ export default function App() {
   const total = projectLength(project);
   const hasAudio = total > 0;
   const track = project.tracks.find((t) => t.id === st.selectedTrack) ?? null;
+  // Stems (pistas agrupadas) y la pestaña abierta, si su pista sigue existiendo
+  const stemTracks = project.tracks.filter((t) => t.group);
+  const tabTrack = stemTab ? (stemTracks.find((t) => t.id === stemTab) ?? null) : null;
   const sel: RangeSel | null = st.sel && st.sel.range[1] - st.sel.range[0] > 0 ? st.sel : null;
   const selOnTrack = sel && track && sel.trackId === track.id ? sel.range : null;
   const clipSel = st.selectedClip ? findClip(project, st.selectedClip) : null;
@@ -844,7 +875,7 @@ export default function App() {
           <button onClick={() => fileIn.current?.click()}>Abrir</button>
           <button onClick={() => addIn.current?.click()} disabled={!hasAudio}>+ Pista</button>
           <button onClick={() => setNewSheet(true)}>Nuevo</button>
-          <button onClick={() => setHelp(true)} aria-label="Ayuda y atajos">?</button>
+          <button onClick={() => setHelp(true)} aria-label="Ayuda y atajos" title="Guía de funciones y modos">?</button>
         </div>
         <input ref={fileIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'open'); e.target.value = ''; }} />
         <input ref={videoIn} type="file" accept="video/*" hidden data-testid="video-in" onChange={(e) => { importVideo(e.target.files?.[0]); e.target.value = ''; }} />
@@ -927,7 +958,34 @@ export default function App() {
               </p>
             </div>
           )}
+          {stemTracks.length > 0 && (
+            <div className="stem-tabs" role="tablist" aria-label="Stems">
+              <button role="tab" aria-selected={!tabTrack} className={!tabTrack ? 'on' : ''} onClick={() => setStemTab(null)}>
+                Todas
+              </button>
+              {stemTracks.map((t) => (
+                <button
+                  key={t.id}
+                  role="tab"
+                  aria-selected={tabTrack?.id === t.id}
+                  className={tabTrack?.id === t.id ? 'on' : ''}
+                  style={{ borderBottomColor: groupColor(t.group!) }}
+                  onClick={() => {
+                    setStemTab(t.id);
+                    dispatch({ type: 'selectTrack', id: t.id });
+                  }}
+                  title={`${t.group} · ${t.name}`}
+                >
+                  {t.mute ? '🔇 ' : ''}
+                  {t.name}
+                </button>
+              ))}
+            </div>
+          )}
           <Timeline
+            laneH={tabTrack ? Math.max(laneH, 240) : laneH}
+            waveZoom={waveZoom}
+            onlyTracks={tabTrack ? [tabTrack.id] : null}
             project={project}
             viewStart={viewStart}
             samplesPerPx={spp}
@@ -972,6 +1030,30 @@ export default function App() {
               <button onClick={() => zoom(1 / 2)} aria-label="Acercar">＋</button>
               <button onClick={() => zoom(2)} aria-label="Alejar">－</button>
               <button onClick={() => fitAll()}>Ver todo</button>
+              <button
+                onClick={() => {
+                  const i = ALTURAS.findIndex((a) => a.h === laneH);
+                  const n = ALTURAS[(i + 1) % ALTURAS.length].h;
+                  setLaneH(n);
+                  saveNum('onda.altura', n);
+                }}
+                aria-label="Altura de las pistas"
+                title="Altura de las pistas"
+              >
+                ↕ {ALTURAS.find((a) => a.h === laneH)?.nombre}
+              </button>
+              <button
+                onClick={() => {
+                  const n = waveZoom >= 4 ? 1 : waveZoom * 2;
+                  setWaveZoom(n);
+                  saveNum('onda.ampliar', n);
+                }}
+                aria-label="Ampliar la onda"
+                title="Ampliar la onda (solo la vista; no cambia el volumen)"
+                className={waveZoom > 1 ? 'on' : ''}
+              >
+                ≋ ×{waveZoom}
+              </button>
             </span>
           </div>
 
@@ -1254,37 +1336,28 @@ export default function App() {
       {(help || tutorial) && (
         <div className="backdrop" onClick={() => (help ? setHelp(false) : closeTutorial())}>
           <div className="sheet help" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={help ? 'Ayuda' : 'Bienvenida'}>
-            <h4>{help ? 'Ayuda' : 'Bienvenido a Onda 〰'}</h4>
-            <ol className="tips">
-              <li><b>Importa</b> audio o video (o empieza con una plantilla en "Nuevo"). Todo queda en este dispositivo.</li>
-              <li><b>Toca</b> la onda para mover el cursor; <b>arrastra</b> para seleccionar; <b>mantén presionado</b> un clip para moverlo o recortarlo.</li>
-              <li>Usa <b>Efectos</b>, <b>SFX</b> y <b>Para redes</b> (ducking, sonoridad) y escucha con ▶.</li>
-              <li><b>Exporta</b> eligiendo el destino (TikTok, Reels…): queda a −14 LUFS listo para subir.</li>
-            </ol>
-            {help && (
-              <table className="keys">
-                <tbody>
-                  {[
-                    ['Espacio', 'Reproducir / pausa'],
-                    ['Ctrl+X / C / V', 'Cortar / copiar / pegar'],
-                    ['Supr', 'Eliminar selección o clip'],
-                    ['Ctrl+D', 'Duplicar'],
-                    ['S', 'Dividir en el cursor'],
-                    ['M', 'Marcador'],
-                    ['[ / ]', 'Marcador anterior / siguiente'],
-                    ['Ctrl+Z / Ctrl+Y', 'Deshacer / rehacer'],
-                    ['Ctrl+A', 'Seleccionar toda la pista'],
-                    ['Ctrl + rueda', 'Zoom'],
-                    ['Shift + rueda', 'Desplazar'],
-                    ['Esc', 'Quitar selección'],
-                  ].map(([k, v]) => (
-                    <tr key={k}>
-                      <td><kbd>{k}</kbd></td>
-                      <td>{v}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <h4>{help ? 'Guía de Onda' : 'Bienvenido a Onda 〰'}</h4>
+            {help ? (
+              <Guide />
+            ) : (
+              <>
+                <ol className="tips">
+                  <li><b>Importa</b> audio o video (o empieza con una plantilla en "Nuevo"). Todo queda en este dispositivo.</li>
+                  <li><b>Toca</b> la onda para mover el cursor; <b>arrastra</b> para seleccionar; <b>mantén presionado</b> un clip para moverlo o recortarlo.</li>
+                  <li><b>↕</b> agranda las pistas y <b>≋</b> amplía la onda.</li>
+                  <li>Usa <b>Efectos</b>, <b>SFX</b> y <b>Para redes</b> (ducking, sonoridad) y escucha con ▶.</li>
+                  <li><b>Exporta</b> eligiendo el destino (TikTok, Reels…): queda a −14 LUFS listo para subir.</li>
+                </ol>
+                <button
+                  className="tool"
+                  onClick={() => {
+                    closeTutorial();
+                    setHelp(true);
+                  }}
+                >
+                  Ver la guía completa (funciones y modos)
+                </button>
+              </>
             )}
             <button className="tool primary" onClick={() => (help ? setHelp(false) : closeTutorial())}>
               {help ? 'Cerrar' : 'Empezar'}

@@ -88,11 +88,14 @@ test('automix de 5 canciones: análisis, mix en < 30 s y transiciones en el beat
   await expect(page.locator('.am-trans li')).toHaveCount(4);
 
   // Exportar y comprobar que en cada transición los golpes de A y B coinciden (sin "flams")
-  await page.waitForTimeout(1200);
-  const marks = await idb<{ sr: number; pos: number[] }>(
-    page,
-    `const p = await get('project'); return { sr: p.sampleRate, pos: p.markers.map((m) => m.position) };`,
-  );
+  // Esperar el autoguardado (con 5 canciones puede tardar más que un par de segundos)
+  const leer = () =>
+    idb<{ sr: number; pos: number[] } | null>(
+      page,
+      `const p = await get('project'); return p ? { sr: p.sampleRate, pos: p.markers.map((m) => m.position) } : null;`,
+    );
+  await expect.poll(async () => (await leer())?.pos.length ?? 0, { timeout: 30_000 }).toBe(4);
+  const marks = (await leer())!;
   expect(marks.pos).toHaveLength(4);
   const [dl] = await Promise.all([page.waitForEvent('download', { timeout: 120_000 }), page.getByRole('button', { name: /WAV/ }).click()]);
   const mix = wavSamples(readFileSync((await dl.path())!));

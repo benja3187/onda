@@ -15,7 +15,15 @@ test('primera vez: tutorial; luego ayuda con atajos', async ({ page }) => {
   await page.reload();
   await expect(page.getByRole('dialog', { name: 'Bienvenida' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Ayuda y atajos' }).click();
-  await expect(page.getByRole('dialog', { name: 'Ayuda' })).toContainText('Ctrl+Z / Ctrl+Y');
+  const guia = page.getByRole('dialog', { name: 'Ayuda' });
+  await expect(guia).toContainText('Abrir');
+  // Modos de separación y estilos de automix explicados
+  await guia.getByRole('tab', { name: 'Estación y stems' }).click();
+  await expect(guia).toContainText('Batería por piezas');
+  await guia.getByRole('tab', { name: 'Automix' }).click();
+  await expect(guia).toContainText('Sin voz (stems)');
+  await guia.getByRole('tab', { name: 'Atajos (PC)' }).click();
+  await expect(guia).toContainText('Ctrl+Z / Ctrl+Y');
 });
 
 test.describe('para redes', () => {

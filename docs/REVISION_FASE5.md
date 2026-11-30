@@ -76,3 +76,18 @@ Fecha: 30-11-2026.
   simulada (separa solo la canción que sale, en modo rápido, sin bajar la voz; clip instrumental contiguo).
 - [ ] Prueba manual: mix de 2–3 canciones reales con voz y la Estación abierta; escuchar que la voz de la que sale se
   va un compás antes de la transición.
+
+## Después del plan: onda más grande, pestañas de stems y guía
+
+- **Onda más grande**: pistas de 120 px por defecto (antes 68) y botón **↕** para Normal / Grande / Enorme (68 / 120 /
+  200 px). **≋ ×1 / ×2 / ×4** amplía la onda verticalmente sin cambiar el volumen. Ambos se guardan en
+  `localStorage` (`onda.altura`, `onda.ampliar`).
+- **Pestañas de stems**: si hay pistas agrupadas (stems), aparece una barra "Todas · Voz · Batería…". Una pestaña
+  muestra solo esa pista, de al menos 240 px; la edición funciona igual (el carril se traduce a la pista visible).
+- **Guía (?)**: temas Empezar, Ver la onda, Editar, Mezclar y efectos, Estación y stems (con los 5 modos), Automix (con
+  los 5 estilos), Para redes, Atajos y Si algo falla. La bienvenida tiene "Ver la guía completa".
+- Verificación: e2e de pestañas (solo la pista elegida, ≥ 240 px; "Todas" vuelve), de altura (se recuerda) y de la
+  guía. El e2e del automix ahora espera el autoguardado en vez de un tiempo fijo.
+- Pendiente para la próxima semana de uso: **asistente de IA en el PC** (Ollama + Qwen 2.5 3B junto a la Estación) que
+  entienda órdenes en lenguaje natural y aplique ajustes y mezclas.
+- [ ] Prueba manual en el iPhone: ¿la altura Grande se ve bien? ¿Las pestañas se pueden tocar con comodidad?

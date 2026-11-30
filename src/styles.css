@@ -268,3 +268,14 @@ details.panel[open] > summary { margin-bottom: 10px; }
 .keys { border-collapse: collapse; font-size: 13px; width: 100%; }
 .keys td { padding: 3px 6px; border-bottom: 1px solid var(--line); }
 kbd { background: #1d212a; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+
+/* Pestañas de stems: cada stem a pantalla completa */
+.stem-tabs { display: flex; gap: 4px; overflow-x: auto; padding: 4px 0 6px; -webkit-overflow-scrolling: touch; }
+.stem-tabs button { flex: 0 0 auto; padding: 8px 14px; border-radius: 10px 10px 0 0; border-bottom: 3px solid transparent; min-height: 40px; }
+.stem-tabs button.on { background: #12312c; border-color: var(--accent); color: #fff; font-weight: 600; }
+
+/* Guía de funciones y modos */
+.guide-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.guide-chips button { padding: 8px 12px; min-height: 40px; border-radius: 20px; }
+.guide-chips button.on { background: #12312c; border-color: var(--accent); color: #fff; }
+.guide-modes td:first-child { white-space: nowrap; vertical-align: top; padding-right: 10px; }

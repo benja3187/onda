@@ -75,6 +75,12 @@ interface Props {
   onWidth: (w: number) => void;
   onScroll: (deltaSamples: number) => void;
   onZoom: (factor: number, anchorSample: number) => void;
+  /** Alto de cada pista en px (más alto = onda más grande). */
+  laneH?: number;
+  /** Zoom vertical de la onda (1 = normal). */
+  waveZoom?: number;
+  /** Mostrar solo estas pistas (pestaña de un stem); null = todas. */
+  onlyTracks?: string[] | null;
 }
 
 type Gesture =
@@ -102,8 +108,15 @@ export function Timeline(p: Props) {
   const width = useRef(300);
   const props = useRef(p);
   props.current = p;
+  /** Pistas que se dibujan (todas, o las de la pestaña elegida); el índice de carril es sobre esta lista. */
+  const visOf = (pr: Project) => {
+    const only = props.current.onlyTracks;
+    return only ? pr.tracks.filter((t) => only.includes(t.id)) : pr.tracks;
+  };
+  const vis = () => visOf(props.current.project);
+  const LH = () => props.current.laneH ?? LANE_H;
 
-  const height = RULER_H + Math.max(1, p.project.tracks.length) * LANE_H;
+  const height = RULER_H + Math.max(1, vis().length) * LH();
 
   // Ancho responsivo
   useEffect(() => {
@@ -136,7 +149,7 @@ export function Timeline(p: Props) {
     if (!c) return;
     const { project, viewStart, samplesPerPx: spp, sel, selectedTrack, selectedClip } = props.current;
     const w = width.current;
-    const h = RULER_H + Math.max(1, project.tracks.length) * LANE_H;
+    const h = RULER_H + Math.max(1, visOf(project).length) * LH();
     const g = sizeCanvas(c, w, h);
     const sr = project.sampleRate;
     const toX = (s: number) => (s - viewStart) / spp;
@@ -177,12 +190,12 @@ export function Timeline(p: Props) {
 
     // Pistas (las que no suenan, por mute o por solo en otra, se ven atenuadas)
     const audible = new Set(audibleTracks(project).map((t) => t.id));
-    project.tracks.forEach((t, i) => {
-      const y = RULER_H + i * LANE_H;
+    visOf(project).forEach((t, i) => {
+      const y = RULER_H + i * LH();
       g.fillStyle = t.id === selectedTrack ? C.laneSel : C.lane;
-      g.fillRect(0, y, w, LANE_H);
+      g.fillRect(0, y, w, LH());
       g.fillStyle = C.sep;
-      g.fillRect(0, y + LANE_H - 1, w, 1);
+      g.fillRect(0, y + LH() - 1, w, 1);
 
       for (const clip of t.clips) drawClip(g, clip, y, w, toX, spp, clip.id === selectedClip, !audible.has(t.id));
 
@@ -196,10 +209,10 @@ export function Timeline(p: Props) {
         const x1 = Math.min(w, toX(sel.range[1]));
         if (x1 > x0) {
           g.fillStyle = C.sel;
-          g.fillRect(x0, y, x1 - x0, LANE_H - 1);
+          g.fillRect(x0, y, x1 - x0, LH() - 1);
           g.fillStyle = C.selEdge;
-          g.fillRect(x0, y, 1, LANE_H - 1);
-          g.fillRect(x1 - 1, y, 1, LANE_H - 1);
+          g.fillRect(x0, y, 1, LH() - 1);
+          g.fillRect(x1 - 1, y, 1, LH() - 1);
         }
       }
     });
@@ -244,7 +257,7 @@ export function Timeline(p: Props) {
     const x0 = Math.max(0, Math.floor(cx0));
     const x1 = Math.min(w, Math.ceil(cx1));
     const top = y + 3;
-    const ch = LANE_H - 7;
+    const ch = LH() - 7;
     g.globalAlpha = muted ? 0.4 : 1;
     g.fillStyle = selected ? C.clipSel : C.clip;
     g.fillRect(x0, top, Math.max(1, x1 - x0), ch);
@@ -254,7 +267,7 @@ export function Timeline(p: Props) {
     if (vw > 0 && getSource(clip.sourceId)) {
       const { viewStart } = props.current;
       const { min, max } = peaks([clipSegment(clip)], viewStart + x0 * spp - clip.position, spp, vw);
-      const scale = Math.min(1.5, dbToGain(clip.gain));
+      const scale = Math.min(1.5, dbToGain(clip.gain)) * (props.current.waveZoom ?? 1);
       const mid = top + ch / 2;
       const amp = ch / 2 - 2;
       g.fillStyle = C.wave;
@@ -291,9 +304,9 @@ export function Timeline(p: Props) {
     g.strokeRect(cx0 + 0.5, top + 0.5, cx1 - cx0 - 1, ch - 1);
     if (cx1 - cx0 > 50) {
       g.fillStyle = '#cfe9e4';
-      g.font = '10px -apple-system, Segoe UI, sans-serif';
+      g.font = `${LH() >= 120 ? 12 : 10}px -apple-system, Segoe UI, sans-serif`;
       const name = getSource(clip.sourceId)?.name ?? '';
-      g.fillText(name.length > 28 ? `${name.slice(0, 27)}…` : name, Math.max(cx0, 0) + 4, top + 8);
+      g.fillText(name.length > 28 ? `${name.slice(0, 27)}…` : name, Math.max(cx0, 0) + 4, top + (LH() >= 120 ? 12 : 8));
     }
     // Manijas para recortar
     if (selected) {
@@ -317,9 +330,9 @@ export function Timeline(p: Props) {
     if (!info) return;
     const lane = laneFor(t, auto.target);
     const pts = lane?.points ?? [];
-    const vy = (v: number) => y + AUTO_PAD + (1 - toUnit(v, info)) * (LANE_H - 1 - 2 * AUTO_PAD);
+    const vy = (v: number) => y + AUTO_PAD + (1 - toUnit(v, info)) * (LH() - 1 - 2 * AUTO_PAD);
     g.fillStyle = C.autoBg;
-    g.fillRect(0, y, w, LANE_H - 1);
+    g.fillRect(0, y, w, LH() - 1);
     g.strokeStyle = C.auto;
     g.globalAlpha = lane?.enabled === false ? 0.4 : 1;
     g.lineWidth = 2;
@@ -341,10 +354,12 @@ export function Timeline(p: Props) {
     }
     g.globalAlpha = 1;
     g.font = '10px -apple-system, Segoe UI, sans-serif';
-    g.fillText(info.label, 6, y + LANE_H - 9);
+    g.fillText(info.label, 6, y + LH() - 9);
   };
 
-  useEffect(draw, [p.project, p.viewStart, p.samplesPerPx, p.sel, p.selectedTrack, p.selectedClip, p.auto]);
+  // draw lee todo de props.current; estas dependencias solo deciden cuándo redibujar
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(draw, [p.project, p.viewStart, p.samplesPerPx, p.sel, p.selectedTrack, p.selectedClip, p.auto, p.laneH, p.waveZoom, p.onlyTracks]);
 
   // Cursor y cabezal (capa aparte, animada sin redibujar las ondas)
   useEffect(() => {
@@ -354,7 +369,7 @@ export function Timeline(p: Props) {
       if (c) {
         const { project, viewStart, samplesPerPx, cursor, playing } = props.current;
         const w = width.current;
-        const h = RULER_H + Math.max(1, project.tracks.length) * LANE_H;
+        const h = RULER_H + Math.max(1, visOf(project).length) * LH();
         const g = sizeCanvas(c, w, h);
         g.clearRect(0, 0, w, h);
         const cx = (cursor - viewStart) / samplesPerPx;
@@ -382,9 +397,9 @@ export function Timeline(p: Props) {
     const { viewStart, samplesPerPx } = props.current;
     return Math.max(0, Math.round(viewStart + x * samplesPerPx));
   };
-  const laneAt = (y: number) => Math.floor((y - RULER_H) / LANE_H);
+  const laneAt = (y: number) => Math.floor((y - RULER_H) / LH());
   const clipAt = (lane: number, s: number): Clip | null => {
-    const t = props.current.project.tracks[lane];
+    const t = vis()[lane];
     if (!t) return null;
     for (let i = t.clips.length - 1; i >= 0; i--) {
       const c = t.clips[i];
@@ -420,7 +435,7 @@ export function Timeline(p: Props) {
       return;
     }
     const lane = laneAt(pt.y);
-    const track = props.current.project.tracks[lane];
+    const track = vis()[lane];
     if (!track) return;
     const s = sampleAtX(pt.x);
 
@@ -467,8 +482,8 @@ export function Timeline(p: Props) {
   /** Valor de la curva según la altura del dedo dentro de la pista. */
   const valueAtY = (lane: number, y: number, t: Track) => {
     const info = targetInfo(t, props.current.auto!.target)!;
-    const top = RULER_H + lane * LANE_H + AUTO_PAD;
-    const u = 1 - (y - top) / (LANE_H - 1 - 2 * AUTO_PAD);
+    const top = RULER_H + lane * LH() + AUTO_PAD;
+    const u = 1 - (y - top) / (LH() - 1 - 2 * AUTO_PAD);
     return fromUnit(u, info);
   };
 
@@ -478,8 +493,8 @@ export function Timeline(p: Props) {
     const info = targetInfo(track, target);
     if (!info) return;
     const pts = laneFor(track, target)?.points ?? [];
-    const top = RULER_H + lane * LANE_H + AUTO_PAD;
-    const h = LANE_H - 1 - 2 * AUTO_PAD;
+    const top = RULER_H + lane * LH() + AUTO_PAD;
+    const h = LH() - 1 - 2 * AUTO_PAD;
     // ¿Tocó un punto existente?
     let index = -1;
     let best = POINT_HIT_PX;
@@ -499,7 +514,7 @@ export function Timeline(p: Props) {
       P.onPreview(next);
       base = next;
       added = true;
-      index = (laneFor(next.tracks[lane], target)?.points ?? []).findIndex((q) => q.pos === pos);
+      index = (laneFor(next.tracks.find((t) => t.id === track.id)!, target)?.points ?? []).findIndex((q) => q.pos === pos);
     }
     // Mantener presionado un punto (sin moverlo) lo borra
     const timer = added
@@ -539,8 +554,8 @@ export function Timeline(p: Props) {
         if (!g.moved && Math.hypot(pt.x - g.x0, pt.y - g.y0) < MOVE_TOL) return;
         g.moved = true;
         window.clearTimeout(g.timer);
-        const lane = P.project.tracks.findIndex((t) => t.id === P.auto?.trackId);
-        const t = g.base.tracks[lane];
+        const lane = vis().findIndex((t) => t.id === P.auto?.trackId);
+        const t = g.base.tracks.find((x) => x.id === P.auto?.trackId);
         const info = t && P.auto && targetInfo(t, P.auto.target);
         if (!info || !P.auto) return;
         const pos = sampleAtX(pt.x);
@@ -551,7 +566,7 @@ export function Timeline(p: Props) {
       case 'pending': {
         if (Math.hypot(pt.x - g.x0, pt.y - g.y0) < MOVE_TOL) return;
         window.clearTimeout(g.timer);
-        const track = P.project.tracks[g.lane];
+        const track = vis()[g.lane];
         if (!track) return;
         gesture.current = { kind: 'select', trackId: track.id, s0: sampleAtX(g.x0) };
         onMove(e);
@@ -563,15 +578,16 @@ export function Timeline(p: Props) {
         return;
       }
       case 'move': {
-        if (!g.moved && Math.abs(pt.x - g.x0) < MOVE_TOL && laneAt(pt.y) === laneOf(g.base, g.clip)) return;
+        if (!g.moved && Math.abs(pt.x - g.x0) < MOVE_TOL && laneAt(pt.y) === laneOf(visOf(g.base), g.clip)) return;
         g.moved = true;
         const raw = g.clip.position + (pt.x - g.x0) * P.samplesPerPx;
         const th = snapThreshold();
         const pos = th
           ? snapClipPosition(raw, clipLength(g.clip), snapCandidates(g.base, g.clip.id, P.cursor, [raw, raw + clipLength(g.clip)]), th)
           : raw;
-        const lane = Math.max(0, Math.min(g.base.tracks.length - 1, laneAt(pt.y)));
-        P.onPreview(moveClip(g.base, g.clip.id, pos, g.base.tracks[lane].id));
+        const vb = visOf(g.base);
+        const lane = Math.max(0, Math.min(vb.length - 1, laneAt(pt.y)));
+        P.onPreview(moveClip(g.base, g.clip.id, pos, vb[lane].id));
         return;
       }
       case 'trim': {
@@ -599,7 +615,7 @@ export function Timeline(p: Props) {
       case 'pending': {
         window.clearTimeout(g.timer);
         // Toque: cursor + pista. Toca el clip seleccionado: lo mantiene; otro lugar: lo suelta.
-        const track = P.project.tracks[g.lane];
+        const track = vis()[g.lane];
         if (!g.clip || g.clip.id !== P.selectedClip) P.onSelectClip(null);
         P.onSelect(null);
         P.onCursor(sampleAtX(pt.x), track?.id ?? null);
@@ -658,11 +674,11 @@ export function Timeline(p: Props) {
     <div className="timeline">
       <div className="tl-heads" style={{ height }}>
         <div className="tl-corner" style={{ height: RULER_H }} />
-        {p.project.tracks.map((t) => (
+        {vis().map((t) => (
           <div
             key={t.id}
             className={`tl-head${t.id === p.selectedTrack ? ' on' : ''}`}
-            style={{ height: LANE_H, ...(t.group ? { borderLeft: `4px solid ${groupColor(t.group)}` } : {}) }}
+            style={{ height: LH(), ...(t.group ? { borderLeft: `4px solid ${groupColor(t.group)}` } : {}) }}
             onClick={() => p.onSelectTrack(t.id)}
           >
             {t.group && (
@@ -729,4 +745,4 @@ export function Timeline(p: Props) {
   );
 }
 
-const laneOf = (p: Project, clip: Clip) => p.tracks.findIndex((t) => t.clips.some((c) => c.id === clip.id));
+const laneOf = (tracks: Track[], clip: Clip) => tracks.findIndex((t) => t.clips.some((c) => c.id === clip.id));

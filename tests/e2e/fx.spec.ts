@@ -125,7 +125,7 @@ test('automatización de volumen: dibujar una subida y borrar un punto', async (
   // Punto abajo al inicio (silencio) y arriba al final (0 dB o más)
   await page.mouse.click(box.x + box.width * 0.05, top + LANE_H - 9);
   await expect(footer(page)).toContainText('Agregar punto');
-  await page.mouse.click(box.x + box.width * 0.9, top + 12);
+  await page.mouse.click(box.x + box.width * 0.9, top + 8 + Math.round((LANE_H - 17) * 0.08)); // mismo valor con cualquier altura
   const out = await exportWav(page);
   expect(rms(out, 0.15, 0.35)).toBeLessThan(0.05);
   expect(rms(out, 1.75, 1.95)).toBeGreaterThan(0.3);

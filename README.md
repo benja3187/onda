@@ -50,7 +50,7 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - **Nuevo** → **Vacío** o una **plantilla**: *Reel 30 s*, *TikTok 60 s* o *Short 45 s*. Cada plantilla trae pistas
   de música, voz y SFX, marcadores de gancho y cierre, la duración justa y el destino de exportación.
   En una plantilla, elige la pista (por ejemplo "Música") y toca **+ Pista**: el audio entra en esa pista.
-- **?** abre la ayuda con los gestos y los atajos.
+- **?** abre la **guía**: funciones, modos de separación, estilos de automix, efectos, atajos y problemas comunes.
 - Todo se guarda solo en este dispositivo. Para pasarlo a otro, usa **📦 Guardar respaldo .onda.zip**.
 
 ### Editar con el dedo (o el mouse)
@@ -60,6 +60,10 @@ Si no suena, revisa el interruptor de silencio del iPhone.
   - **arrastrarlo** lo mueve, también a otra pista;
   - **arrastrar sus bordes amarillos** lo recorta.
 - **Arrastrar la regla de tiempo** (arriba) desplaza la vista. **Pellizcar** hace zoom.
+- **↕ Altura** (Normal, Grande, Enorme) agranda las pistas y **≋ ×1/×2/×4** amplía la onda (solo la vista). Se
+  recuerdan en cada dispositivo.
+- Después de separar en stems aparecen **pestañas** (Todas · Voz · Batería · Bajo · Otros): cada stem se ve solo y a
+  pantalla completa.
 - **🧲 Imán**: pega los clips a otros clips, al cursor, a los marcadores y a la grilla de beats.
 - **Editar** y **Procesar** actúan sobre la pista elegida (sin selección, sobre toda la pista):
   - Editar: cortar, copiar, pegar, eliminar, recortar, dividir, duplicar y **quitar silencios** largos.

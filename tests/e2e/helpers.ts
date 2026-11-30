@@ -48,7 +48,7 @@ export function watchErrors(page: Page) {
 }
 
 export const RULER_H = 22;
-export const LANE_H = 68;
+export const LANE_H = 120; // altura "Grande" (la predeterminada)
 export const total = (page: Page) => page.locator('.info span', { hasText: 'Total' }).locator('b');
 export const footer = (page: Page) => page.locator('footer');
 

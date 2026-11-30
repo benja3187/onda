@@ -129,6 +129,27 @@ test('Estación: descargar un link y separar el clip en stems', async ({ page })
     await expect(heads.nth(1 + i)).toContainText(n);
     await expect(heads.nth(1 + i).locator('.tl-group')).toHaveText('base');
   }
+  // Pestañas: cada stem se ve solo y más grande; "Todas" vuelve
+  const tabs = page.getByRole('tablist', { name: 'Stems' });
+  await expect(tabs.getByRole('tab')).toHaveText(['Todas', 'Voz', 'Batería', 'Bajo', 'Otros']);
+  const alto = async () => (await page.locator('.tl-lanes').boundingBox())!.height;
+  const altoTodas = await alto();
+  await tabs.getByRole('tab', { name: 'Batería' }).click();
+  await expect(heads).toHaveCount(1);
+  await expect(heads.first()).toContainText('Batería');
+  expect(await heads.first().evaluate((e) => e.getBoundingClientRect().height)).toBeGreaterThanOrEqual(240);
+  await tabs.getByRole('tab', { name: 'Todas' }).click();
+  await expect(heads).toHaveCount(6);
+  expect(await alto()).toBeCloseTo(altoTodas, 0);
+  // Altura de pistas: Grande → Enorme (se recuerda)
+  await page.getByRole('button', { name: 'Altura de las pistas' }).click();
+  await expect(page.getByRole('button', { name: 'Altura de las pistas' })).toContainText('Enorme');
+  expect(await heads.first().evaluate((e) => e.getBoundingClientRect().height)).toBe(200);
+  expect(await page.evaluate(() => localStorage.getItem('onda.altura'))).toBe('200');
+  await page.getByRole('button', { name: 'Altura de las pistas' }).click();
+  await page.getByRole('button', { name: 'Altura de las pistas' }).click();
+  await expect(page.getByRole('button', { name: 'Altura de las pistas' })).toContainText('Grande');
+
   // Deshacer quita los stems y quita el mute
   await page.keyboard.press('Control+z');
   await expect(heads).toHaveCount(2);
