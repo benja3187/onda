@@ -50,6 +50,7 @@ test('automix de 5 canciones: análisis, mix en < 30 s y transiciones en el beat
   test.setTimeout(240_000);
   const errors = watchErrors(page);
   await page.goto('./');
+  await page.evaluate(() => localStorage.setItem('onda.tutorial', '1'));
   await page.evaluate(() => indexedDB.deleteDatabase('keyval-store'));
   await page.reload();
 

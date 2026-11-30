@@ -42,45 +42,83 @@ Cada vez que hagas `git push`, se publica sola la nueva versión.
 
 Si no suena, revisa el interruptor de silencio del iPhone.
 
-## Cómo se usa
+## Manual de uso
 
-- **Tocar** una pista: mueve el cursor. **Arrastrar** en una pista: selecciona un rango de esa pista.
-- **Mantener presionado un clip**: lo selecciona (abre su panel: ganancia, fades, dividir, duplicar, eliminar).
-  Con el clip elegido: **arrastrarlo** lo mueve (también a otra pista) y **arrastrar sus bordes** lo recorta.
-- **Arrastrar la regla de tiempo** (arriba): desplaza. **Pellizcar**: zoom. 🧲 activa el imán.
-- Editar y Procesar actúan sobre la pista elegida; sin selección, los procesos se aplican a toda la pista.
-- **Pegar** inserta en el cursor de la pista elegida, o reemplaza la selección si hay una.
-- **+ Pista** agrega audios como pistas nuevas en el cursor. **Mezclador**: volumen, paneo, mute, solo y limitador.
-- **Efectos** (pista elegida): EQ, compresor, reverb, delay, filtros, distorsión, puerta de ruido y tono, con presets.
-  ⏻ omite un efecto; ↑ ↓ cambian el orden.
-- **Automatización**: 〽 en una pista (o junto a un parámetro de efecto). Toca para agregar puntos, arrástralos para
-  moverlos y mantén presionado uno para borrarlo.
+### Empezar
+- **Abrir**: importa audio o video (MP3, WAV, M4A, AAC, MP4, MOV) como un proyecto nuevo. En el PC también puedes
+  arrastrar archivos a la ventana.
+- **Nuevo** → **Vacío** o una **plantilla**: *Reel 30 s*, *TikTok 60 s* o *Short 45 s*. Cada plantilla trae pistas
+  de música, voz y SFX, marcadores de gancho y cierre, la duración justa y el destino de exportación.
+  En una plantilla, elige la pista (por ejemplo "Música") y toca **+ Pista**: el audio entra en esa pista.
+- **?** abre la ayuda con los gestos y los atajos.
+- Todo se guarda solo en este dispositivo. Para pasarlo a otro, usa **📦 Guardar respaldo .onda.zip**.
+
+### Editar con el dedo (o el mouse)
+- **Tocar** una pista mueve el cursor. **Arrastrar** en una pista selecciona un rango de esa pista.
+- **Mantener presionado un clip** lo selecciona y abre su panel: ganancia, fades, tempo, dividir, duplicar y
+  eliminar. Con el clip elegido:
+  - **arrastrarlo** lo mueve, también a otra pista;
+  - **arrastrar sus bordes amarillos** lo recorta.
+- **Arrastrar la regla de tiempo** (arriba) desplaza la vista. **Pellizcar** hace zoom.
+- **🧲 Imán**: pega los clips a otros clips, al cursor, a los marcadores y a la grilla de beats.
+- **Editar** y **Procesar** actúan sobre la pista elegida (sin selección, sobre toda la pista):
+  - Editar: cortar, copiar, pegar, eliminar, recortar, dividir, duplicar y **quitar silencios** largos.
+  - Procesar: fades, normalizar, ±3 dB, silenciar, invertir y **quitar ruido**.
+- **Deshacer y rehacer** funcionan para todo. Mover un clip o un deslizador es un solo paso.
+
+### Mezclar
+- **Mezclador**: volumen, paneo, mute, solo y medidor por pista; maestro con limitador.
+- **Efectos** de la pista elegida: EQ, compresor, reverb, delay, filtros, distorsión, puerta de ruido y tono, con
+  presets. ⏻ omite un efecto y ↑ ↓ cambian el orden.
+- **Automatización**: toca 〽 en una pista, o junto a un parámetro de efecto.
+  - Tocar la pista agrega un punto, arrastrarlo lo mueve y mantenerlo presionado lo borra.
 - **Tempo** (panel del clip): cambia la velocidad sin cambiar el tono.
-- **SFX**: genera whoosh, riser, impacto, glitch, pop, swoosh o beep y agrégalo al cursor (pista SFX), o usa tu
-  **biblioteca** (importa sonidos, etiquétalos y búscalos; se conserva entre proyectos).
+
+### Sonidos, video y marcadores
+- **SFX**: genera whoosh, riser, impacto, glitch, pop, swoosh o beep y agrégalo en el cursor (pista SFX). También
+  puedes usar tu **biblioteca**: importa sonidos, etiquétalos y búscalos; se conserva entre proyectos.
+- **🎬 Video de referencia**: su audio va a una pista y el video se ve arriba, sincronizado con el audio.
 - **Marcadores**: ◆ o la tecla M agregan uno en el cursor; ◀◆ ◆▶ (o `[` `]`) saltan entre ellos.
-- **🎬 Video de referencia**: su audio va a una pista y el video se ve arriba, sincronizado.
-- **📦 Respaldo .onda.zip**: guarda TODO el proyecto (sin pérdida) para pasarlo entre el iPhone y el PC; 📂 lo abre.
-- **Estación PC** (en el PC, con `estacion\iniciar_estacion.bat` abierto): pega un link para descargar el audio, o
-  elige un clip y sepáralo en stems (voz, batería, bajo…). Ver `estacion/README.md`.
-- **Automix**: agrega canciones (o usa las del proyecto), ordénalas y toca "Crear mix": transiciones en el beat,
-  con el tempo ajustado. Cada transición se puede escuchar, cambiar de estilo y editar a mano.
-- **Exportar** guarda la mezcla de todas las pistas (con la cola de reverb/delay al final).
-- **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
-  "Guardar en Archivos".
+
+### Para redes
+- **Para redes → Medir la mezcla**: sonoridad integrada (LUFS), de corto plazo y pico real (dBTP).
+- **Ducking**: elige la pista de voz y la intensidad, y toca **Aplicar ducking**. La música baja sola cuando hay voz,
+  y queda como automatización editable.
+- **Grilla de beats**: "Detectar tempo" en la pista de música, y el imán pegará clips y SFX a los beats. El automix
+  la deja puesta sola.
+- **Exportar → Destino** (TikTok, Reels, Shorts o YouTube):
+  - deja el audio en **−14 LUFS** con **pico real ≤ −1 dBTP**;
+  - lo recorta a la duración del video, o a la de la plantilla;
+  - nombra el archivo según el destino.
+  En el iPhone, al terminar toca **Guardar / Compartir** → "Guardar en Archivos".
+
+### Estación PC y Automix
+- **Estación PC** (en el PC, con `estacion\iniciar_estacion.bat` abierto):
+  - pega un link para descargar el audio;
+  - o elige un clip y sepáralo en stems (voz, batería, bajo…);
+  - en el iPhone, usa "+ Stems desde Archivos" con la carpeta de OneDrive.
+  Ver `estacion/README.md`.
+- **Automix**: agrega canciones (o usa las del proyecto), ordénalas y toca **Crear mix**. Las transiciones caen en el
+  beat y el tempo se ajusta. Cada transición se puede escuchar, cambiar de estilo y retocar a mano.
 
 ### Atajos en PC
 | Tecla | Acción |
 |---|---|
 | Espacio | Reproducir / pausa |
 | Ctrl+X / C / V | Cortar / copiar / pegar |
-| Supr | Eliminar selección |
-| Ctrl+D | Duplicar selección |
+| Supr | Eliminar selección (o el clip elegido) |
+| Ctrl+D | Duplicar |
 | S | Dividir en el cursor (o el clip elegido) |
+| M | Marcador en el cursor |
+| [ / ] | Marcador anterior / siguiente |
 | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
-| Ctrl+A | Seleccionar todo |
+| Ctrl+A | Seleccionar toda la pista |
 | Ctrl + rueda | Zoom |
 | Shift + rueda | Desplazar |
 | Esc | Quitar selección |
-| M | Marcador en el cursor |
-| [ / ] | Marcador anterior / siguiente |
+
+### Si algo no funciona
+- **No suena en el iPhone**: revisa el interruptor de silencio (al costado) y el volumen.
+- **No aparece la versión nueva**: cierra y abre la app dos veces.
+- **"Sin espacio"**: exporta y guarda un respaldo, y empieza un proyecto nuevo.
+- **La Estación no conecta**: abre `iniciar_estacion.bat` y acepta el permiso de "red local" de Chrome.

@@ -75,6 +75,7 @@ async function estacionFalsa(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('./');
+  await page.evaluate(() => localStorage.setItem('onda.tutorial', '1'));
   await page.evaluate(() => indexedDB.deleteDatabase('keyval-store'));
   await page.reload();
 });

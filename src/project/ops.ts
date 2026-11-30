@@ -6,6 +6,7 @@
  * empuja lo que sigue. Las demás pistas no se tocan.
  */
 import { newId } from '../audio/timeline';
+import { nearbyBeats } from '../redes/dsp';
 import { Clip, Project, Track, clipEnd, clipLength, sortClips } from './model';
 
 /** Largo mínimo de un clip al recortarlo (≈ 1 ms a 48 kHz). */
@@ -177,8 +178,10 @@ export function duplicateClip(p: Project, clipId: string): Project {
 /* ---------- Imán (ajuste magnético) ---------- */
 
 /** Puntos a los que se pega un clip: bordes de otros clips, marcadores, cursor y el 0. */
-export function snapCandidates(p: Project, excludeClipId: string | null, cursor: number): number[] {
+export function snapCandidates(p: Project, excludeClipId: string | null, cursor: number, near: number[] = []): number[] {
   const out = [0, cursor];
+  // Beats de la grilla cerca de las posiciones que se están moviendo
+  if (p.grid) for (const n of near) out.push(...nearbyBeats(p.grid, p.sampleRate, n, p.sampleRate * 2));
   for (const t of p.tracks) {
     for (const c of t.clips) {
       if (c.id === excludeClipId) continue;

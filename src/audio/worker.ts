@@ -7,6 +7,7 @@
 import { encodeMp3, encodeWav } from './encode';
 import { FxSpec, fxFromSpec } from './process';
 import type { JobRequest, JobResponse } from './jobs';
+import { measure, normalizeForSocial } from '../redes/dsp';
 
 const post = (msg: JobResponse, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg, transfer);
@@ -21,6 +22,13 @@ self.onmessage = async (e: MessageEvent<JobRequest>) => {
     } else if (job.kind === 'mp3') {
       const blob = await encodeMp3(job.channels, job.sampleRate, job.kbps, progress);
       post({ type: 'done', blob });
+    } else if (job.kind === 'measure') {
+      progress(0.3);
+      post({ type: 'done', loudness: measure(job.channels, job.sampleRate) });
+    } else if (job.kind === 'social') {
+      progress(0.2);
+      const out = normalizeForSocial(job.channels, job.sampleRate, job.lufs, job.ceiling);
+      post({ type: 'done', channels: out }, out.map((c) => c.buffer));
     } else {
       const out = fxFromSpec(job.fx as FxSpec)(job.channels, job.sampleRate);
       post({ type: 'done', channels: out }, out.map((c) => c.buffer));

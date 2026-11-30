@@ -7,6 +7,9 @@ import { SfxPanel } from './components/SfxPanel';
 import { MarkersPanel } from './components/MarkersPanel';
 import { StationPanel } from './components/StationPanel';
 import { AutomixPanel } from './components/AutomixPanel';
+import { RedesPanel } from './components/RedesPanel';
+import { SOCIAL, TEMPLATES, socialRange } from './redes/presets';
+import { longSilences } from './redes/dsp';
 import { VideoView } from './components/VideoView';
 import { readBackup, writeBackup } from './project/backup';
 import { newId } from './audio/timeline';
@@ -16,10 +19,10 @@ import { AutoTarget, automatableTargets, editLane, laneFor, targetInfo, targetKe
 import { engine, decodeFile, resampleChannels } from './audio/engine';
 import { Source, addSource, getSource, pruneSources, sourceBytes } from './audio/sources';
 import * as fx from './audio/process';
-import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
+import { CancelledError, encodeInWorker, fxInWorker, measureInWorker, socialInWorker } from './audio/jobs';
 import { decodeErrorMessage } from './audio/formats';
 import { renderMix, structureKey, tailSamples } from './audio/graph';
-import { Project, Track, emptyProject, newClip, newTrack, projectLength, trackLength } from './project/model';
+import { Project, SocialPreset, Track, emptyProject, newClip, newTrack, projectLength, trackLength } from './project/model';
 import {
   compactTrack,
   duplicateClip,
@@ -131,6 +134,25 @@ export default function App() {
   const [snapOn, setSnapOn] = useState(true);
   const [stationOpen, setStationOpen] = useState(false);
   const [automixOpen, setAutomixOpen] = useState(false);
+  const [redesOpen, setRedesOpen] = useState(false);
+  const [newSheet, setNewSheet] = useState(false);
+  const [help, setHelp] = useState(false);
+  // Tutorial breve la primera vez
+  const [tutorial, setTutorial] = useState(() => {
+    try {
+      return !localStorage.getItem('onda.tutorial');
+    } catch {
+      return false;
+    }
+  });
+  const closeTutorial = () => {
+    setTutorial(false);
+    try {
+      localStorage.setItem('onda.tutorial', '1');
+    } catch {
+      /* sin almacenamiento */
+    }
+  };
   /** Automatización que se edita en la línea de tiempo (pista + parámetro), o null. */
   const [autoView, setAutoView] = useState<AutoView | null>(null);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
@@ -558,6 +580,8 @@ export default function App() {
     try {
       const at = mode === 'open' ? 0 : st.cursor;
       const tracks: Track[] = [];
+      // Plantillas: si la pista elegida está vacía, el primer archivo va ahí (conserva su nombre)
+      const fillTrack = mode === 'tracks' && track && track.clips.length === 0 ? track : null;
       const errors: string[] = [];
       // Si un archivo falla, se importan los demás y se explica cuál falló y por qué.
       for (const [i, f] of files.entries()) {
@@ -580,6 +604,12 @@ export default function App() {
           const len = projectLength(p);
           setViewStart(0);
           setSpp(Math.max(1, (len * 1.02) / width));
+        } else if (fillTrack) {
+          const [first, ...rest] = tracks;
+          const filled = project.tracks.map((t) => (t.id === fillTrack.id ? { ...t, clips: first.clips } : t));
+          const p = { ...project, tracks: [...filled, ...rest] };
+          dispatch({ type: 'edit', label: `Audio en ${fillTrack.name}`, project: p, selectedTrack: fillTrack.id, sel: null });
+          if (!hasAudio) fitAll(projectLength(p));
         } else {
           const p = { ...project, tracks: [...project.tracks, ...tracks] };
           dispatch({ type: 'edit', label: 'Agregar pista', project: p, selectedTrack: tracks[0].id, sel: null });
@@ -635,14 +665,15 @@ export default function App() {
   }, [project, sel]);
 
   // ---------- Exportar ----------
+  const social: SocialPreset = project.social ?? 'none';
   const doExport = async (kind: 'wav' | 'mp3') => {
     if (!need(hasAudio, 'No hay audio para exportar')) return;
-    const [a, b] = exportSel && sel ? sel.range : [0, total];
+    const [a, b] = exportSel && sel ? sel.range : socialRange(project, social, total);
     setBusy({ label: 'Mezclando…' });
     let ch: Float32Array[];
     try {
       // Hasta el final: dejar sonar la cola de reverb/delay (y cortar el silencio que sobre)
-      const toEnd = !(exportSel && sel);
+      const toEnd = !(exportSel && sel) && b >= total;
       ch = await renderMix(project, a, b, engine.getBuffer, toEnd ? tailSamples(project) : 0);
       const n = toEnd ? trimmedLength(ch, b - a) : b - a;
       if (n < ch[0].length) ch = ch.map((c) => c.slice(0, n));
@@ -652,12 +683,24 @@ export default function App() {
       say('No se pudo mezclar el proyecto');
       return;
     }
+    if (social !== 'none') {
+      // Para redes: −14 LUFS y pico real ≤ −1 dBTP
+      const nj = socialInWorker(ch, sr, SOCIAL[social].lufs, SOCIAL[social].ceiling);
+      setBusy({ label: `Ajustando para ${SOCIAL[social].label}…`, cancel: nj.cancel });
+      try {
+        ch = await nj.promise;
+      } catch (e) {
+        setBusy(null);
+        if (!(e instanceof CancelledError)) say('No se pudo ajustar la sonoridad');
+        return;
+      }
+    }
     const label = kind === 'mp3' ? 'Creando MP3…' : 'Creando WAV…';
     const job = encodeInWorker(kind, ch, sr, (p) => setBusy((bz) => (bz ? { ...bz, progress: p } : bz)));
     setBusy({ label, progress: 0, cancel: job.cancel });
     try {
       const blob = await job.promise;
-      const fname = `${project.name || 'onda'}${exportSel && sel ? ' (selección)' : ''}.${kind}`;
+      const fname = `${project.name || 'onda'}${exportSel && sel ? ' (selección)' : social !== 'none' ? ` (${SOCIAL[social].label})` : ''}.${kind}`;
       const file = new File([blob], fname, { type: blob.type });
       // En iPhone/iPad, share() exige un toque reciente: como ya pasaron varios await,
       // mostramos un panel con un botón que el usuario toca para compartir.
@@ -688,11 +731,49 @@ export default function App() {
     }
   };
 
-  const doNew = async () => {
+  const doNew = async (template?: (typeof TEMPLATES)[number]) => {
     if (hasAudio && !window.confirm('¿Empezar un proyecto nuevo? Se borrará el actual de este dispositivo.')) return;
+    setNewSheet(false);
     engine.stop(false);
     await clearAll();
-    dispatch({ type: 'load', project: emptyProject('Mi proyecto', sr) });
+    const p = template ? template.make(sr) : emptyProject('Mi proyecto', sr);
+    dispatch({ type: 'load', project: p });
+    if (p.targetLength) {
+      setViewStart(0);
+      setSpp(Math.max(1, (p.targetLength * 1.02) / width));
+      say(`${template!.name}: elige una pista y toca "+ Pista" para poner tu audio en ella`, 5000);
+    }
+  };
+
+  /** Mide la mezcla completa (en el worker). */
+  const doMeasure = async () => {
+    if (!need(hasAudio, 'No hay audio para medir')) return null;
+    setBusy({ label: 'Midiendo…' });
+    try {
+      const [a, b] = socialRange(project, social, total);
+      const ch = await renderMix(project, a, b, engine.getBuffer);
+      return await measureInWorker(ch, sr).promise;
+    } catch (e) {
+      console.error(e);
+      say('No se pudo medir');
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Quita los silencios largos de la pista elegida (deja aire a cada lado). */
+  const doRemoveSilences = () => {
+    if (!need(track && trackLength(track) > 0, 'Elige una pista con audio')) return;
+    const t = track!;
+    const ch = renderTrackRange(t, 0, trackLength(t), (id) => getSource(id)?.channels);
+    const gaps = longSilences(ch, sr);
+    if (!gaps.length) return say('No hay silencios largos en esta pista');
+    let next = t;
+    for (const [a, b] of [...gaps].reverse()) next = removeRange(next, a, b);
+    const quitado = gaps.reduce((s, [a, b]) => s + b - a, 0) / sr;
+    editTrack(t, next, `Quitar silencios (${gaps.length})`, { sel: null });
+    say(`Se quitaron ${gaps.length} silencios (${quitado.toFixed(1)} s)`);
   };
 
   // ---------- Atajos de teclado (PC) ----------
@@ -762,7 +843,8 @@ export default function App() {
         <div className="hdr-actions">
           <button onClick={() => fileIn.current?.click()}>Abrir</button>
           <button onClick={() => addIn.current?.click()} disabled={!hasAudio}>+ Pista</button>
-          <button onClick={doNew}>Nuevo</button>
+          <button onClick={() => setNewSheet(true)}>Nuevo</button>
+          <button onClick={() => setHelp(true)} aria-label="Ayuda y atajos">?</button>
         </div>
         <input ref={fileIn} type="file" accept="audio/*,video/*" hidden multiple onChange={(e) => { importFiles(e.target.files, 'open'); e.target.value = ''; }} />
         <input ref={videoIn} type="file" accept="video/*" hidden data-testid="video-in" onChange={(e) => { importVideo(e.target.files?.[0]); e.target.value = ''; }} />
@@ -920,6 +1002,7 @@ export default function App() {
               <Btn icon="⇤⇥" label="Recortar" onClick={doTrim} disabled={!canRange} hint="Deja solo la selección" />
               <Btn icon="⟂" label="Dividir" onClick={doSplit} hint="S — divide en el cursor" />
               <Btn icon="⧺" label="Duplicar" onClick={doDuplicate} disabled={!canRange && !clipSel} hint="Ctrl+D" />
+              <Btn icon="⋯" label="Quitar silencios" onClick={doRemoveSilences} disabled={!track} hint="Quita silencios de más de 0,7 s de la pista" />
               <Btn icon="↶" label="Deshacer" onClick={() => dispatch({ type: 'undo' })} disabled={!st.past.length} hint="Ctrl+Z" />
               <Btn icon="↷" label="Rehacer" onClick={() => dispatch({ type: 'redo' })} disabled={!st.future.length} hint="Ctrl+Y" />
             </div>
@@ -936,6 +1019,7 @@ export default function App() {
               <Btn icon="−" label="−3 dB" onClick={() => applyFx('−3 dB', { name: 'gain', db: -3 })} />
               <Btn icon="∅" label="Silenciar" onClick={() => applyFx('Silenciar', { name: 'silence' })} />
               <Btn icon="⇆" label="Invertir" onClick={() => applyFx('Invertir', { name: 'reverse' })} />
+              <Btn icon="≋" label="Quitar ruido" onClick={() => applyFx('Quitar ruido', { name: 'denoise', amount: 0.85 })} hint="Resta el ruido de fondo (aprende de las partes silenciosas)" />
             </div>
           </section>
 
@@ -989,6 +1073,27 @@ export default function App() {
 
           <section>
             <h3>Exportar mezcla</h3>
+            <label className="mx-ctl export-dest">
+              <span>Destino</span>
+              <select
+                value={social}
+                aria-label="Destino de la exportación"
+                onChange={(e) => dispatch({ type: 'edit', label: 'Destino de exportación', project: { ...project, social: e.target.value as SocialPreset } })}
+              >
+                {Object.entries(SOCIAL).map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v.label}
+                  </option>
+                ))}
+              </select>
+              <b />
+            </label>
+            {social !== 'none' && (
+              <p className="muted hint">
+                Se ajusta a {SOCIAL[social].lufs} LUFS con pico real ≤ {SOCIAL[social].ceiling} dBTP
+                {project.video ? ', recortado a la duración del video' : project.targetLength ? `, ${Math.round(project.targetLength / sr)} s` : ''}.
+              </p>
+            )}
             <label className="check">
               <input type="checkbox" checked={exportSel} onChange={(e) => setExportSel(e.target.checked)} disabled={!sel} />
               Solo el tiempo seleccionado (todas las pistas)
@@ -1015,6 +1120,22 @@ export default function App() {
           />
         )}
       </details>
+
+      {hasAudio && (
+        <details className="panel" open={redesOpen} onToggle={(e) => setRedesOpen((e.target as HTMLDetailsElement).open)}>
+          <summary>Para redes (sonoridad, ducking, grilla)</summary>
+          {redesOpen && (
+            <RedesPanel
+              project={project}
+              selectedTrack={track}
+              onEdit={(p, label) => dispatch({ type: 'edit', label, project: p })}
+              onMeasure={doMeasure}
+              say={say}
+              setBusy={setBusy}
+            />
+          )}
+        </details>
+      )}
 
       <details className="panel" open={automixOpen} onToggle={(e) => setAutomixOpen((e.target as HTMLDetailsElement).open)}>
         <summary>Automix (mezclar canciones)</summary>
@@ -1113,7 +1234,69 @@ export default function App() {
           </div>
         </div>
       )}
-      {toast && <div className="toast">{toast}</div>}
+      {newSheet && (
+        <div className="backdrop" onClick={() => setNewSheet(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Nuevo proyecto">
+            <h4>Nuevo proyecto</h4>
+            <button className="tool primary" onClick={() => doNew()}>
+              Vacío
+            </button>
+            {TEMPLATES.map((t) => (
+              <button key={t.id} className="tool tpl" onClick={() => doNew(t)}>
+                <b>{t.name}</b>
+                <span className="muted">{t.description}</span>
+              </button>
+            ))}
+            <button onClick={() => setNewSheet(false)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+      {(help || tutorial) && (
+        <div className="backdrop" onClick={() => (help ? setHelp(false) : closeTutorial())}>
+          <div className="sheet help" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={help ? 'Ayuda' : 'Bienvenida'}>
+            <h4>{help ? 'Ayuda' : 'Bienvenido a Onda 〰'}</h4>
+            <ol className="tips">
+              <li><b>Importa</b> audio o video (o empieza con una plantilla en "Nuevo"). Todo queda en este dispositivo.</li>
+              <li><b>Toca</b> la onda para mover el cursor; <b>arrastra</b> para seleccionar; <b>mantén presionado</b> un clip para moverlo o recortarlo.</li>
+              <li>Usa <b>Efectos</b>, <b>SFX</b> y <b>Para redes</b> (ducking, sonoridad) y escucha con ▶.</li>
+              <li><b>Exporta</b> eligiendo el destino (TikTok, Reels…): queda a −14 LUFS listo para subir.</li>
+            </ol>
+            {help && (
+              <table className="keys">
+                <tbody>
+                  {[
+                    ['Espacio', 'Reproducir / pausa'],
+                    ['Ctrl+X / C / V', 'Cortar / copiar / pegar'],
+                    ['Supr', 'Eliminar selección o clip'],
+                    ['Ctrl+D', 'Duplicar'],
+                    ['S', 'Dividir en el cursor'],
+                    ['M', 'Marcador'],
+                    ['[ / ]', 'Marcador anterior / siguiente'],
+                    ['Ctrl+Z / Ctrl+Y', 'Deshacer / rehacer'],
+                    ['Ctrl+A', 'Seleccionar toda la pista'],
+                    ['Ctrl + rueda', 'Zoom'],
+                    ['Shift + rueda', 'Desplazar'],
+                    ['Esc', 'Quitar selección'],
+                  ].map(([k, v]) => (
+                    <tr key={k}>
+                      <td><kbd>{k}</kbd></td>
+                      <td>{v}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            <button className="tool primary" onClick={() => (help ? setHelp(false) : closeTutorial())}>
+              {help ? 'Cerrar' : 'Empezar'}
+            </button>
+          </div>
+        </div>
+      )}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

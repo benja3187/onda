@@ -5,6 +5,7 @@ import { LANE_H, addTrack, at, dragSelect, footer, idb, importWav, makeWav, tota
 test.beforeEach(async ({ page }) => {
   // Empezar siempre sin proyecto guardado
   await page.goto('./');
+  await page.evaluate(() => localStorage.setItem('onda.tutorial', '1'));
   await page.evaluate(() => indexedDB.deleteDatabase('keyval-store'));
   await page.reload();
 });

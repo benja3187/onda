@@ -161,6 +161,20 @@ export function Timeline(p: Props) {
       g.fillText(fmtTime(t, step), Math.round(x) + 3, RULER_H / 2 - 1);
     }
 
+    // Grilla de beats (si hay): líneas tenues por beat y más marcadas por compás
+    if (project.grid) {
+      const beat = (60 / project.grid.bpm) * sr;
+      if (beat / spp >= 6) {
+        const k0 = Math.max(0, Math.floor((viewStart - project.grid.offset) / beat));
+        for (let k = k0; ; k++) {
+          const x = toX(project.grid.offset + k * beat);
+          if (x > w) break;
+          g.fillStyle = k % 4 === 0 ? 'rgba(167,139,250,0.35)' : 'rgba(167,139,250,0.12)';
+          g.fillRect(Math.round(x), RULER_H, 1, h - RULER_H);
+        }
+      }
+    }
+
     // Pistas (las que no suenan, por mute o por solo en otra, se ven atenuadas)
     const audible = new Set(audibleTracks(project).map((t) => t.id));
     project.tracks.forEach((t, i) => {
@@ -554,7 +568,7 @@ export function Timeline(p: Props) {
         const raw = g.clip.position + (pt.x - g.x0) * P.samplesPerPx;
         const th = snapThreshold();
         const pos = th
-          ? snapClipPosition(raw, clipLength(g.clip), snapCandidates(g.base, g.clip.id, P.cursor), th)
+          ? snapClipPosition(raw, clipLength(g.clip), snapCandidates(g.base, g.clip.id, P.cursor, [raw, raw + clipLength(g.clip)]), th)
           : raw;
         const lane = Math.max(0, Math.min(g.base.tracks.length - 1, laneAt(pt.y)));
         P.onPreview(moveClip(g.base, g.clip.id, pos, g.base.tracks[lane].id));
@@ -563,7 +577,7 @@ export function Timeline(p: Props) {
       case 'trim': {
         let pos = sampleAtX(pt.x);
         const th = snapThreshold();
-        if (th) pos = snap(pos, snapCandidates(g.base, g.clip.id, P.cursor), th);
+        if (th) pos = snap(pos, snapCandidates(g.base, g.clip.id, P.cursor, [pos]), th);
         P.onPreview(updateClip(g.base, g.clip.id, () => trimClip(g.clip, g.edge, pos, g.srcLen)));
         return;
       }

@@ -1,14 +1,17 @@
 import type { FxSpec } from './process';
+import type { Loudness } from '../redes/dsp';
 
 /** Trabajos pesados que corren en el Web Worker (ver worker.ts). */
 export type JobRequest =
   | { kind: 'wav'; channels: Float32Array[]; sampleRate: number }
   | { kind: 'mp3'; channels: Float32Array[]; sampleRate: number; kbps: number }
-  | { kind: 'fx'; channels: Float32Array[]; sampleRate: number; fx: FxSpec };
+  | { kind: 'fx'; channels: Float32Array[]; sampleRate: number; fx: FxSpec }
+  | { kind: 'measure'; channels: Float32Array[]; sampleRate: number }
+  | { kind: 'social'; channels: Float32Array[]; sampleRate: number; lufs: number; ceiling: number };
 
 export type JobResponse =
   | { type: 'progress'; p: number }
-  | { type: 'done'; blob?: Blob; channels?: Float32Array[] }
+  | { type: 'done'; blob?: Blob; channels?: Float32Array[]; loudness?: Loudness }
   | { type: 'error'; message: string };
 
 export class CancelledError extends Error {
@@ -72,5 +75,17 @@ export function encodeInWorker(
 
 export function fxInWorker(channels: Float32Array[], sampleRate: number, fx: FxSpec): RunningJob<Float32Array[]> {
   const j = run({ kind: 'fx', channels, sampleRate, fx });
+  return { promise: j.promise.then((m) => m.channels!), cancel: j.cancel };
+}
+
+/** Mide sonoridad integrada, de corto plazo y pico real (en el worker). */
+export function measureInWorker(channels: Float32Array[], sampleRate: number): RunningJob<Loudness> {
+  const j = run({ kind: 'measure', channels, sampleRate });
+  return { promise: j.promise.then((m) => m.loudness!), cancel: j.cancel };
+}
+
+/** Normaliza a `lufs` con pico real ≤ `ceiling` dBTP (en el worker). */
+export function socialInWorker(channels: Float32Array[], sampleRate: number, lufs: number, ceiling: number): RunningJob<Float32Array[]> {
+  const j = run({ kind: 'social', channels, sampleRate, lufs, ceiling });
   return { promise: j.promise.then((m) => m.channels!), cancel: j.cancel };
 }

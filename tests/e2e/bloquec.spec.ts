@@ -12,6 +12,7 @@ async function exportWav(page: Page) {
 
 test.beforeEach(async ({ page }) => {
   await page.goto('./');
+  await page.evaluate(() => localStorage.setItem('onda.tutorial', '1'));
   await page.evaluate(() => indexedDB.deleteDatabase('keyval-store'));
   await page.reload();
 });
@@ -56,6 +57,7 @@ test('SFX: generar, agregar al cursor, biblioteca que sobrevive a "Nuevo"', asyn
   // "Nuevo" borra el proyecto pero no la biblioteca
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Nuevo' }).click();
+  await page.getByRole('button', { name: 'Vacío' }).click();
   await importWav(page, 'otro.wav', makeWav(1));
   await expect(page.getByRole('tab', { name: /Biblioteca \(2\)/ })).toBeVisible();
   await page.getByRole('tab', { name: /Biblioteca/ }).click();
@@ -142,6 +144,7 @@ test('respaldo .onda.zip: guardar, empezar de cero y abrirlo igual', async ({ pa
 
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Nuevo' }).click();
+  await page.getByRole('button', { name: 'Vacío' }).click();
   await expect(page.getByText('Toca para importar audio o video')).toBeVisible();
   await page.getByTestId('backup-in').setInputFiles({ name: 'tema.onda.zip', mimeType: 'application/zip', buffer: readFileSync(zipPath) });
   await expect(page.getByText('Respaldo "tema" abierto')).toBeVisible();

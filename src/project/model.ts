@@ -78,7 +78,15 @@ export interface Project {
   markers: Marker[];
   master: Master;
   video?: VideoRef;
+  /** Grilla de beats para el imán (de "Detectar tempo" o del automix). */
+  grid?: { bpm: number; offset: number };
+  /** Duración objetivo (muestras), p. ej. un Reel de 30 s: la línea de tiempo y la exportación la usan. */
+  targetLength?: number;
+  /** Red para la que se prepara (preset de exportación por defecto). */
+  social?: SocialPreset;
 }
+
+export type SocialPreset = 'none' | 'tiktok' | 'reels' | 'shorts' | 'youtube';
 
 /* ---------- Constructores ---------- */
 
@@ -104,7 +112,7 @@ export const trackLength = (t: Track) => t.clips.reduce((m, c) => Math.max(m, cl
 
 /** Largo del proyecto (fin del último clip de cualquier pista, o del video). */
 export const projectLength = (p: Project) =>
-  Math.max(p.video?.length ?? 0, ...p.tracks.map(trackLength), 0);
+  Math.max(p.video?.length ?? 0, p.targetLength ?? 0, ...p.tracks.map(trackLength), 0);
 
 /** Un clip visto como segmento (para render y picos). */
 export const clipSegment = (c: Clip): Segment => ({ id: c.id, sourceId: c.sourceId, start: c.srcStart, end: c.srcEnd });

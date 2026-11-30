@@ -1,3 +1,5 @@
+import { denoise } from '../redes/dsp';
+
 /**
  * Procesos sobre muestras. Reciben canales y devuelven canales NUEVOS
  * (nunca mutan la entrada), así el audio original queda intacto.
@@ -55,7 +57,8 @@ export const normalize =
 export type FxSpec =
   | { name: 'fadeIn' | 'fadeOut' | 'silence' | 'reverse' }
   | { name: 'normalize'; db: number }
-  | { name: 'gain'; db: number };
+  | { name: 'gain'; db: number }
+  | { name: 'denoise'; amount: number };
 
 export function fxFromSpec(spec: FxSpec): Processor {
   switch (spec.name) {
@@ -71,5 +74,7 @@ export function fxFromSpec(spec: FxSpec): Processor {
       return normalize(spec.db);
     case 'gain':
       return gainDb(spec.db);
+    case 'denoise':
+      return (ch) => denoise(ch, spec.amount);
   }
 }

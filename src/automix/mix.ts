@@ -268,5 +268,10 @@ export function buildMixProject(
     name: `${songs[t.from].name.slice(0, 14)} → ${songs[t.to].name.slice(0, 14)}`,
     position: t.start,
   }));
-  return { ...base, tracks, markers };
+  // Grilla de beats del mix (para el imán): el primer downbeat de la primera canción
+  const a0 = songs[0]?.analysis;
+  const first = plan.placements[0];
+  const bar = a0 ? (a0.beatLen * 4) / first.rate : 0;
+  const grid = a0 ? { bpm: plan.bpm, offset: Math.round((((first.position + a0.firstDownbeat / first.rate) % bar) + bar) % bar) } : base.grid;
+  return { ...base, tracks, markers, grid };
 }
