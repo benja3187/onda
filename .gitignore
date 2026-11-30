@@ -11,3 +11,6 @@ __pycache__/
 # Playwright
 test-results/
 playwright-report/
+# Estación (Python)
+estacion/*.egg-info/
+.pytest_cache/

@@ -1,0 +1,24 @@
+name: Estación (pytest)
+
+on:
+  push:
+    paths: ['estacion/**', '.github/workflows/estacion.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: estacion
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Sin GPU ni modelos: los tests usan un separador y un descargador simulados
+      - run: pip install -r requirements-dev.txt numpy soundfile && pip install --no-deps -e .
+      - run: pytest -q

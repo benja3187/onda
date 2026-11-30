@@ -1,0 +1,17 @@
+# Estación PC de Onda — dependencias (Python 3.12, Windows, NVIDIA)
+# PyTorch con CUDA 13.2 (el driver 610 soporta CUDA 13.3)
+--extra-index-url https://download.pytorch.org/whl/cu132
+torch==2.15.0+cu132
+# Separación de stems (Demucs, Roformer, MDX23C). [cpu] = onnxruntime chico, solo para modelos .onnx
+# que no usamos; los nuestros corren en PyTorch/CUDA.
+audio-separator[cpu]==0.48.0
+# librosa 1.0 ya no instala audioread, pero audio-separator lo importa
+audioread>=3
+# Servidor local
+fastapi>=0.115,<1
+uvicorn>=0.30,<1
+python-multipart>=0.0.9
+# Descargas: yt-dlp con sus extras (incluye yt-dlp-ejs) + Deno, que YouTube ahora exige para sus scripts.
+# Sin fijar versión: se actualiza desde la app ("Actualizar descargador").
+yt-dlp[default]
+deno

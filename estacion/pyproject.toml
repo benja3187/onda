@@ -1,0 +1,15 @@
+[project]
+name = "onda-estacion"
+version = "0.1.0"
+description = "Estación PC de Onda: descargas (yt-dlp) y separación de stems (CUDA) en localhost"
+requires-python = ">=3.11"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["onda_estacion"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
