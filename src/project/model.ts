@@ -4,6 +4,7 @@
  * Todas las posiciones y largos están en MUESTRAS a `sampleRate`.
  */
 import { Segment, newId } from '../audio/timeline';
+import type { AutoLane } from './automation';
 
 export type FadeCurve = 'linear' | 'equalPower';
 
@@ -45,6 +46,8 @@ export interface Track {
   effects: Effect[];
   /** Ordenados por posición. Pueden superponerse: se suman. */
   clips: Clip[];
+  /** Curvas de automatización (volumen, paneo, parámetros de efectos). Opcional: proyectos del Bloque A no la tienen. */
+  automation?: AutoLane[];
 }
 
 export interface Marker {

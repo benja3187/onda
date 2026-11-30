@@ -233,7 +233,8 @@ export function rescaleProject(p: Project, ratio: number, lengthOf: (sourceId: s
       if (srcEnd <= srcStart) continue;
       clips.push(clampFades({ ...c, srcStart, srcEnd, position: r(c.position), fadeIn: r(c.fadeIn), fadeOut: r(c.fadeOut) }));
     }
-    return { ...t, clips };
+    const automation = t.automation?.map((l) => ({ ...l, points: l.points.map((pt) => ({ ...pt, pos: r(pt.pos) })) }));
+    return { ...t, clips, ...(automation ? { automation } : {}) };
   });
   return {
     ...p,
