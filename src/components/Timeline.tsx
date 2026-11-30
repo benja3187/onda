@@ -5,6 +5,7 @@ import { RangeSel } from '../state/history';
 import { getSource, peaks } from '../audio/sources';
 import { engine } from '../audio/engine';
 import { fadeShape } from '../project/schedule';
+import { AutoTarget, addPoint, editLane, fromUnit, laneFor, movePoint, removePoint, targetInfo, toUnit, valueAt } from '../project/automation';
 
 /**
  * Línea de tiempo multipista (canvas). Gestos pensados para el dedo:
@@ -20,6 +21,8 @@ const EDGE_PX = 16;
 const LONG_PRESS_MS = 380;
 const MOVE_TOL = 6;
 const SNAP_PX = 10;
+const AUTO_PAD = 8;
+const POINT_HIT_PX = 16;
 
 const C = {
   bg: '#14171d',
@@ -40,7 +43,15 @@ const C = {
   cursor: '#fbbf24',
   play: '#f472b6',
   marker: '#a78bfa',
+  auto: '#fbbf24',
+  autoBg: 'rgba(15,17,21,0.55)',
 };
+
+/** Pista y parámetro cuya automatización se está editando. */
+export interface AutoView {
+  trackId: string;
+  target: AutoTarget;
+}
 
 interface Props {
   project: Project;
@@ -52,6 +63,8 @@ interface Props {
   selectedClip: string | null;
   playing: boolean;
   snapOn: boolean;
+  auto: AutoView | null;
+  onToggleAuto: (trackId: string) => void;
   onCursor: (pos: number, trackId: string | null) => void;
   onSelect: (sel: RangeSel | null) => void;
   onSelectTrack: (id: string) => void;
@@ -70,6 +83,7 @@ type Gesture =
   | { kind: 'move'; clip: Clip; x0: number; base: Project; moved: boolean }
   | { kind: 'trim'; clip: Clip; edge: 'start' | 'end'; base: Project; srcLen: number }
   | { kind: 'pan'; x0: number; view0: number }
+  | { kind: 'point'; base: Project; index: number; x0: number; y0: number; moved: boolean; added: boolean; timer: number }
   | { kind: 'pinch'; d0: number; spp0: number };
 
 const fmtTime = (sec: number, step: number) => {
@@ -157,6 +171,10 @@ export function Timeline(p: Props) {
       g.fillRect(0, y + LANE_H - 1, w, 1);
 
       for (const clip of t.clips) drawClip(g, clip, y, w, toX, spp, clip.id === selectedClip, !audible.has(t.id));
+
+      // Curva de automatización que se está editando
+      const auto = props.current.auto;
+      if (auto && auto.trackId === t.id) drawAuto(g, t, auto, y, w, toX, spp);
 
       // Selección de rango en esta pista
       if (sel && sel.trackId === t.id) {
@@ -258,7 +276,47 @@ export function Timeline(p: Props) {
     g.globalAlpha = 1;
   };
 
-  useEffect(draw, [p.project, p.viewStart, p.samplesPerPx, p.sel, p.selectedTrack, p.selectedClip]);
+  const drawAuto = (
+    g: CanvasRenderingContext2D,
+    t: Track,
+    auto: AutoView,
+    y: number,
+    w: number,
+    toX: (s: number) => number,
+    spp: number,
+  ) => {
+    const info = targetInfo(t, auto.target);
+    if (!info) return;
+    const lane = laneFor(t, auto.target);
+    const pts = lane?.points ?? [];
+    const vy = (v: number) => y + AUTO_PAD + (1 - toUnit(v, info)) * (LANE_H - 1 - 2 * AUTO_PAD);
+    g.fillStyle = C.autoBg;
+    g.fillRect(0, y, w, LANE_H - 1);
+    g.strokeStyle = C.auto;
+    g.globalAlpha = lane?.enabled === false ? 0.4 : 1;
+    g.lineWidth = 2;
+    g.beginPath();
+    const { viewStart } = props.current;
+    for (let x = 0; x <= w; x += 3) {
+      const v = valueAt(pts, viewStart + x * spp, info.def);
+      if (x === 0) g.moveTo(x, vy(v));
+      else g.lineTo(x, vy(v));
+    }
+    g.stroke();
+    g.fillStyle = C.auto;
+    for (const pt of pts) {
+      const x = toX(pt.pos);
+      if (x < -8 || x > w + 8) continue;
+      g.beginPath();
+      g.arc(x, vy(pt.value), 5, 0, Math.PI * 2);
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    g.font = '10px -apple-system, Segoe UI, sans-serif';
+    g.fillText(info.label, 6, y + LANE_H - 9);
+  };
+
+  useEffect(draw, [p.project, p.viewStart, p.samplesPerPx, p.sel, p.selectedTrack, p.selectedClip, p.auto]);
 
   // Cursor y cabezal (capa aparte, animada sin redibujar las ondas)
   useEffect(() => {
@@ -337,6 +395,13 @@ export function Timeline(p: Props) {
     const track = props.current.project.tracks[lane];
     if (!track) return;
     const s = sampleAtX(pt.x);
+
+    // Pista en modo automatización: tocar agrega un punto, arrastrar lo mueve, mantener lo borra
+    const auto = props.current.auto;
+    if (auto && auto.trackId === track.id) {
+      startPointGesture(track, lane, pt);
+      return;
+    }
     const { selectedClip, samplesPerPx } = props.current;
     const clip = clipAt(lane, s);
 
@@ -371,6 +436,57 @@ export function Timeline(p: Props) {
     gesture.current = { kind: 'pending', x0: pt.x, y0: pt.y, lane, clip, timer };
   };
 
+  /** Valor de la curva según la altura del dedo dentro de la pista. */
+  const valueAtY = (lane: number, y: number, t: Track) => {
+    const info = targetInfo(t, props.current.auto!.target)!;
+    const top = RULER_H + lane * LANE_H + AUTO_PAD;
+    const u = 1 - (y - top) / (LANE_H - 1 - 2 * AUTO_PAD);
+    return fromUnit(u, info);
+  };
+
+  const startPointGesture = (track: Track, lane: number, pt: { x: number; y: number }) => {
+    const P = props.current;
+    const target = P.auto!.target;
+    const info = targetInfo(track, target);
+    if (!info) return;
+    const pts = laneFor(track, target)?.points ?? [];
+    const top = RULER_H + lane * LANE_H + AUTO_PAD;
+    const h = LANE_H - 1 - 2 * AUTO_PAD;
+    // ¿Tocó un punto existente?
+    let index = -1;
+    let best = POINT_HIT_PX;
+    pts.forEach((q, i) => {
+      const d = Math.hypot((q.pos - P.viewStart) / P.samplesPerPx - pt.x, top + (1 - toUnit(q.value, info)) * h - pt.y);
+      if (d < best) {
+        best = d;
+        index = i;
+      }
+    });
+    let base = P.project;
+    let added = false;
+    if (index < 0) {
+      // Punto nuevo donde tocó
+      const pos = sampleAtX(pt.x);
+      const next = editLane(base, track.id, target, (l) => addPoint(l, { pos, value: valueAtY(lane, pt.y, track) }, info));
+      P.onPreview(next);
+      base = next;
+      added = true;
+      index = (laneFor(next.tracks[lane], target)?.points ?? []).findIndex((q) => q.pos === pos);
+    }
+    // Mantener presionado un punto (sin moverlo) lo borra
+    const timer = added
+      ? 0
+      : window.setTimeout(() => {
+          const g = gesture.current;
+          if (g?.kind !== 'point' || g.moved) return;
+          navigator.vibrate?.(10);
+          gesture.current = null;
+          props.current.onPreview(editLane(g.base, track.id, target, (l) => removePoint(l, g.index)));
+          props.current.onCommit('Borrar punto');
+        }, LONG_PRESS_MS);
+    gesture.current = { kind: 'point', base, index, x0: pt.x, y0: pt.y, moved: false, added, timer };
+  };
+
   const onMove = (e: React.PointerEvent) => {
     const pt = local(e);
     if (pointers.current.has(e.pointerId)) pointers.current.set(e.pointerId, pt);
@@ -391,6 +507,19 @@ export function Timeline(p: Props) {
       case 'pan':
         P.onScroll((g.x0 - pt.x) * P.samplesPerPx - (P.viewStart - g.view0));
         return;
+      case 'point': {
+        if (!g.moved && Math.hypot(pt.x - g.x0, pt.y - g.y0) < MOVE_TOL) return;
+        g.moved = true;
+        window.clearTimeout(g.timer);
+        const lane = P.project.tracks.findIndex((t) => t.id === P.auto?.trackId);
+        const t = g.base.tracks[lane];
+        const info = t && P.auto && targetInfo(t, P.auto.target);
+        if (!info || !P.auto) return;
+        const pos = sampleAtX(pt.x);
+        const value = valueAtY(lane, pt.y, t);
+        P.onPreview(editLane(g.base, t.id, P.auto.target, (l) => movePoint(l, g.index, { pos, value }, info)));
+        return;
+      }
       case 'pending': {
         if (Math.hypot(pt.x - g.x0, pt.y - g.y0) < MOVE_TOL) return;
         window.clearTimeout(g.timer);
@@ -451,6 +580,10 @@ export function Timeline(p: Props) {
       case 'pan':
         if (Math.abs(pt.x - g.x0) < MOVE_TOL) P.onCursor(sampleAtX(pt.x), null);
         return;
+      case 'point':
+        window.clearTimeout(g.timer);
+        if (g.added || g.moved) P.onCommit(g.added ? 'Agregar punto' : 'Mover punto');
+        return;
       case 'select': {
         const s = sampleAtX(pt.x);
         P.onCursor(Math.min(g.s0, s), g.trackId);
@@ -470,7 +603,8 @@ export function Timeline(p: Props) {
     cancelPending();
     const g = gesture.current;
     gesture.current = null;
-    if (g?.kind === 'move' || g?.kind === 'trim') props.current.onCommit(g.kind === 'move' ? 'Mover clip' : 'Recortar clip');
+    if (g?.kind === 'point') window.clearTimeout(g.timer);
+    if (g?.kind === 'move' || g?.kind === 'trim' || g?.kind === 'point') props.current.onCommit('Editar');
   };
 
   // Rueda: desplazar; Ctrl/⌘ + rueda (o pellizco en trackpad): zoom
@@ -517,6 +651,17 @@ export function Timeline(p: Props) {
                 }}
               >
                 M
+              </button>
+              <button
+                className={p.auto?.trackId === t.id ? 'a on' : 'a'}
+                aria-label={`Automatización ${t.name}`}
+                aria-pressed={p.auto?.trackId === t.id}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  p.onToggleAuto(t.id);
+                }}
+              >
+                〽
               </button>
               <button
                 className={t.solo ? 's on' : 's'}

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Clip, Project, clipLength } from '../project/model';
 import { updateClip } from '../project/ops';
 import { getSource } from '../audio/sources';
@@ -12,6 +13,8 @@ interface Props {
   onPreview: (p: Project) => void;
   onCommit: (label: string) => void;
   onSplit: () => void;
+  /** Cambia el tempo del clip sin cambiar el tono (1 = igual, 1.25 = 25 % más rápido). */
+  onTempo: (rate: number) => void;
   onDuplicate: () => void;
   onRemove: () => void;
   onClose: () => void;
@@ -19,7 +22,8 @@ interface Props {
 
 const fmtSec = (samples: number, sr: number) => `${(samples / sr).toFixed(2)} s`;
 
-export function ClipSheet({ project, clip, onPreview, onCommit, onSplit, onDuplicate, onRemove, onClose }: Props) {
+export function ClipSheet({ project, clip, onPreview, onCommit, onSplit, onTempo, onDuplicate, onRemove, onClose }: Props) {
+  const [tempo, setTempo] = useState(100);
   const sr = project.sampleRate;
   const len = clipLength(clip);
   // Fades: hasta la mitad del clip o 10 s
@@ -94,6 +98,21 @@ export function ClipSheet({ project, clip, onPreview, onCommit, onSplit, onDupli
         />
         Fades lineales (si no: igual potencia, más naturales)
       </label>
+      <div className="mx-ctl tempo">
+        <span>Tempo</span>
+        <input
+          type="range"
+          min={50}
+          max={200}
+          step={1}
+          value={tempo}
+          aria-label="Tempo del clip"
+          onChange={(e) => setTempo(Number(e.target.value))}
+        />
+        <button disabled={tempo === 100} onClick={() => onTempo(tempo / 100)} title="Cambia la velocidad sin cambiar el tono">
+          {tempo} % ✓
+        </button>
+      </div>
       <div className="grid">
         <button className="tool" onClick={onSplit}>
           <span className="ico">⟂</span>

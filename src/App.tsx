@@ -2,12 +2,16 @@ import { useEffect, useReducer, useRef, useState } from 'react';
 import { Timeline } from './components/Timeline';
 import { Mixer } from './components/Mixer';
 import { ClipSheet } from './components/ClipSheet';
+import { EffectsPanel } from './components/EffectsPanel';
+import { AutoView } from './components/Timeline';
+import { timeStretch } from './audio/stretch';
+import { AutoTarget, automatableTargets, editLane, laneFor, targetInfo, targetKey } from './project/automation';
 import { engine, decodeFile, resampleChannels } from './audio/engine';
 import { addSource, getSource, pruneSources, sourceBytes } from './audio/sources';
 import * as fx from './audio/process';
 import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
 import { decodeErrorMessage } from './audio/formats';
-import { renderMix } from './audio/graph';
+import { renderMix, structureKey, tailSamples } from './audio/graph';
 import { Project, Track, emptyProject, newClip, newTrack, projectLength, trackLength } from './project/model';
 import {
   compactTrack,
@@ -21,9 +25,10 @@ import {
   splitClip,
   splitTrackAt,
   trimToRange,
+  updateClip,
   updateTrack,
 } from './project/ops';
-import { renderTrackRange } from './project/render';
+import { renderTrackRange, trimmedLength } from './project/render';
 import { RangeSel, historyOverBudget, initialState, liveSourceIds, reducer } from './state/history';
 import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
 
@@ -75,6 +80,8 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
   const [snapOn, setSnapOn] = useState(true);
+  /** Automatización que se edita en la línea de tiempo (pista + parámetro), o null. */
+  const [autoView, setAutoView] = useState<AutoView | null>(null);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
   const [ready, setReady] = useState<File | null>(null);
   const fileIn = useRef<HTMLInputElement>(null);
@@ -89,6 +96,21 @@ export default function App() {
   const sel: RangeSel | null = st.sel && st.sel.range[1] - st.sel.range[0] > 0 ? st.sel : null;
   const selOnTrack = sel && track && sel.trackId === track.id ? sel.range : null;
   const clipSel = st.selectedClip ? findClip(project, st.selectedClip) : null;
+  const autoTrack = autoView ? (project.tracks.find((t) => t.id === autoView.trackId) ?? null) : null;
+  // Si la pista o el efecto automatizado desaparecen (deshacer, borrar), cerrar o volver al volumen
+  const auto: AutoView | null =
+    autoView && autoTrack
+      ? targetInfo(autoTrack, autoView.target)
+        ? autoView
+        : { trackId: autoTrack.id, target: { kind: 'volume' } }
+      : null;
+  const autoLane = auto && autoTrack ? laneFor(autoTrack, auto.target) : undefined;
+  const openAuto = (trackId: string, target: AutoTarget) => {
+    setAutoView({ trackId, target });
+    dispatch({ type: 'selectTrack', id: trackId });
+    dispatch({ type: 'selectClip', id: null });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const say = (msg: string, ms = 2200) => {
     setToast(msg);
@@ -306,6 +328,36 @@ export default function App() {
     say(selOnTrack ? `${label} aplicado a la selección` : `${label} aplicado a la pista`);
   };
 
+  /** Cambia el tempo del clip elegido sin cambiar su tono (crea un audio nuevo). */
+  const applyTempo = async (rate: number) => {
+    if (!clipSel || rate === 1) return;
+    const { clip } = clipSel;
+    const src = getSource(clip.sourceId);
+    if (!src) return;
+    setBusy({ label: 'Cambiando tempo…' });
+    try {
+      const input = src.channels.map((c) => c.subarray(clip.srcStart, clip.srcEnd));
+      const out = await timeStretch(input, sr, rate);
+      const ns = addSource(`${src.name} (${Math.round(rate * 100)}%)`, sr, out);
+      const len = out[0].length;
+      const next = updateClip(project, clip.id, (c) => ({
+        ...c,
+        sourceId: ns.id,
+        srcStart: 0,
+        srcEnd: len,
+        fadeIn: Math.round(c.fadeIn / rate),
+        fadeOut: Math.round(c.fadeOut / rate),
+      }));
+      dispatch({ type: 'edit', label: `Tempo ${Math.round(rate * 100)} %`, project: next });
+      say(`Tempo al ${Math.round(rate * 100)} %: el clip ahora dura ${(len / sr).toFixed(2)} s`);
+    } catch (e) {
+      console.error(e);
+      say('No se pudo cambiar el tempo');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const patchTrack = (id: string, patch: Partial<Track>, label: string) =>
     dispatch({ type: 'edit', label, project: updateTrack(project, id, (t) => ({ ...t, ...patch })) });
 
@@ -394,12 +446,14 @@ export default function App() {
     const prev = lastProject.current;
     lastProject.current = project;
     if (!engine.playing || prev === project) return;
-    if (sameClips(prev, project)) engine.mix(project);
-    else {
+    if (!sameClips(prev, project)) {
       engine.stop(false);
       setPlaying(false);
-    }
-  }, [project]);
+    } else if (structureKey(prev) !== structureKey(project)) {
+      // Efectos agregados/quitados/reordenados o automatización editada: rearmar sin cortar
+      engine.restart(project, sel ? sel.range[1] : undefined).catch((e) => console.error(e));
+    } else engine.mix(project);
+  }, [project, sel]);
 
   // ---------- Exportar ----------
   const doExport = async (kind: 'wav' | 'mp3') => {
@@ -408,7 +462,11 @@ export default function App() {
     setBusy({ label: 'Mezclando…' });
     let ch: Float32Array[];
     try {
-      ch = await renderMix(project, a, b, engine.getBuffer);
+      // Hasta el final: dejar sonar la cola de reverb/delay (y cortar el silencio que sobre)
+      const toEnd = !(exportSel && sel);
+      ch = await renderMix(project, a, b, engine.getBuffer, toEnd ? tailSamples(project) : 0);
+      const n = toEnd ? trimmedLength(ch, b - a) : b - a;
+      if (n < ch[0].length) ch = ch.map((c) => c.slice(0, n));
     } catch (e) {
       console.error(e);
       setBusy(null);
@@ -536,6 +594,60 @@ export default function App() {
         </div>
       ) : (
         <>
+          {auto && autoTrack && (
+            <div className="autobar" role="toolbar" aria-label="Automatización">
+              <span className="ab-title">〽 {autoTrack.name}</span>
+              <select
+                value={targetKey(auto.target)}
+                aria-label="Parámetro a automatizar"
+                onChange={(e) => {
+                  const t = automatableTargets(autoTrack).find((x) => targetKey(x) === e.target.value);
+                  if (t) setAutoView({ trackId: autoTrack.id, target: t });
+                }}
+              >
+                {automatableTargets(autoTrack).map((t) => {
+                  const has = (laneFor(autoTrack, t)?.points.length ?? 0) > 0;
+                  return (
+                    <option key={targetKey(t)} value={targetKey(t)}>
+                      {has ? '● ' : ''}
+                      {targetInfo(autoTrack, t)!.label}
+                    </option>
+                  );
+                })}
+              </select>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={autoLane?.enabled ?? true}
+                  disabled={!autoLane}
+                  onChange={() =>
+                    dispatch({
+                      type: 'edit',
+                      label: autoLane?.enabled ? 'Desactivar automatización' : 'Activar automatización',
+                      project: editLane(project, autoTrack.id, auto.target, (l) => ({ ...l, enabled: !l.enabled })),
+                    })
+                  }
+                />
+                Activa
+              </label>
+              <button
+                disabled={!autoLane?.points.length}
+                onClick={() =>
+                  dispatch({
+                    type: 'edit',
+                    label: 'Borrar automatización',
+                    project: editLane(project, autoTrack.id, auto.target, (l) => ({ ...l, points: [] })),
+                  })
+                }
+              >
+                Borrar curva
+              </button>
+              <button onClick={() => setAutoView(null)} aria-label="Cerrar automatización">✕</button>
+              <p className="muted hint">
+                Toca la pista para agregar puntos, arrástralos para moverlos y mantén presionado uno para borrarlo.
+              </p>
+            </div>
+          )}
           <Timeline
             project={project}
             viewStart={viewStart}
@@ -546,6 +658,8 @@ export default function App() {
             selectedClip={st.selectedClip}
             playing={playing}
             snapOn={snapOn}
+            auto={auto}
+            onToggleAuto={(id) => (auto?.trackId === id ? setAutoView(null) : openAuto(id, { kind: 'volume' }))}
             onCursor={(pos, trackId) => {
               dispatch({ type: 'cursor', pos });
               if (trackId) dispatch({ type: 'selectTrack', id: trackId });
@@ -623,6 +737,20 @@ export default function App() {
             </div>
           </section>
 
+          {track && (
+            <section>
+              <h3>Efectos · {track.name}</h3>
+              <EffectsPanel
+                project={project}
+                track={track}
+                onPreview={(p) => dispatch({ type: 'preview', project: p })}
+                onCommit={(label) => dispatch({ type: 'commit', label })}
+                onEdit={(p, label) => dispatch({ type: 'edit', label, project: p })}
+                onAutomate={(effectId, param) => openAuto(track.id, { kind: 'fx', effectId, param })}
+              />
+            </section>
+          )}
+
           <section>
             <h3>Mezclador</h3>
             <Mixer
@@ -655,11 +783,13 @@ export default function App() {
 
       {clipSel && (
         <ClipSheet
+          key={`${clipSel.clip.id}:${clipSel.clip.sourceId}`}
           project={project}
           clip={clipSel.clip}
           onPreview={(p) => dispatch({ type: 'preview', project: p })}
           onCommit={(label) => dispatch({ type: 'commit', label })}
           onSplit={doSplit}
+          onTempo={applyTempo}
           onDuplicate={() => dispatch({ type: 'edit', label: 'Duplicar clip', project: duplicateClip(project, clipSel.clip.id) })}
           onRemove={() => dispatch({ type: 'edit', label: 'Eliminar clip', project: removeClip(project, clipSel.clip.id), selectedClip: null })}
           onClose={() => dispatch({ type: 'selectClip', id: null })}

@@ -105,7 +105,7 @@ footer { text-align: center; }
 
 /* ---------- Línea de tiempo multipista ---------- */
 .timeline { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #14171d; }
-.tl-heads { width: 72px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
+.tl-heads { width: 84px; flex: none; display: flex; flex-direction: column; border-right: 1px solid var(--line); background: var(--panel); }
 .tl-corner { flex: none; background: #10131a; border-bottom: 1px solid var(--line); }
 .tl-head {
   flex: none; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 4px 6px;
@@ -114,7 +114,7 @@ footer { text-align: center; }
 .tl-head.on { background: #1d2430; box-shadow: inset 3px 0 0 var(--accent); }
 .tl-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl-ms { display: flex; gap: 4px; }
-.tl-ms button, .mx-top .m, .mx-top .s { padding: 3px 0; width: 26px; font-size: 11px; font-weight: 700; border-radius: 6px; }
+.tl-ms button, .mx-top .m, .mx-top .s { padding: 3px 0; width: 24px; font-size: 11px; font-weight: 700; border-radius: 6px; }
 button.m.on { background: #7c2d12; border-color: #b45309; color: #fde68a; }
 button.s.on { background: #713f12; border-color: var(--warn); color: #fde68a; }
 .tl-lanes {
@@ -156,3 +156,36 @@ input.mx-name:focus { border-color: var(--line); outline: none; background: var(
 .cs-head button { padding: 4px 10px; }
 .clipsheet .check { margin: 0; font-size: 12px; }
 .app.with-sheet { padding-bottom: 330px; }
+
+button.a.on { background: #3b2f0b; border-color: var(--warn); color: var(--warn); }
+
+/* ---------- Automatización ---------- */
+.autobar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px;
+  border: 1px solid #5c4a12; background: #1f1a0b; border-radius: 12px;
+}
+.autobar .ab-title { font-weight: 600; color: var(--warn); }
+.autobar select { flex: 1; min-width: 140px; }
+.autobar .check { margin: 0; font-size: 13px; }
+.autobar .hint { flex-basis: 100%; margin: 0; }
+select {
+  background: #1d212a; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 6px 8px; font-size: 14px; max-width: 100%;
+}
+
+/* ---------- Efectos ---------- */
+.fx { display: flex; flex-direction: column; gap: 8px; }
+.fx-card { border: 1px solid var(--line); border-radius: 10px; background: #1a1e26; }
+.fx-card.off { opacity: 0.55; }
+.fx-top { display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+.fx-top button { padding: 5px 9px; }
+.fx-name { flex: 1; min-width: 0; text-align: left; background: transparent; border: none; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fx-power.on { color: var(--accent); border-color: #2a6b61; }
+.fx-body { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 10px; border-top: 1px solid var(--line); }
+.fx-param b { display: flex; align-items: center; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+.fx-auto { padding: 1px 5px; font-size: 12px; }
+.fx-auto.on { color: var(--warn); border-color: var(--warn); }
+.mx-ctl.fx-param { grid-template-columns: 74px 1fr 92px; }
+.fx-add { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.fx-add select { flex: 1; }
+.mx-ctl.tempo button { padding: 5px 6px; font-size: 13px; }
