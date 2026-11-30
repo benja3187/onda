@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fadeIn, fadeOut, gainDb, normalize, peakOf, reverse, silence } from './process';
+import { fadeIn, fadeOut, fxFromSpec, gainDb, normalize, peakOf, reverse, silence } from './process';
 
 const ch = (...v: number[]) => [Float32Array.from(v), Float32Array.from(v.map((x) => -x))];
 const arr = (f: Float32Array) => Array.from(f);
@@ -54,5 +54,13 @@ describe('process', () => {
       expect(out[0]).not.toBe(input[0]);
     }
     expect(input.map(arr)).toEqual(copy.map(arr));
+  });
+});
+
+describe('fxFromSpec', () => {
+  it('construye el mismo proceso que la función directa', () => {
+    const input = ch(0.1, 0.5, -0.3);
+    expect(Array.from(fxFromSpec({ name: 'gain', db: 3 })(input, 1)[0])).toEqual(Array.from(gainDb(3)(input, 1)[0]));
+    expect(Array.from(fxFromSpec({ name: 'reverse' })(input, 1)[0])).toEqual([-0.3, 0.5, 0.1].map(Math.fround));
   });
 });

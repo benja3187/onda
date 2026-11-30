@@ -13,7 +13,7 @@ import {
 } from './audio/timeline';
 import { addSource, fullSegment, pruneSources, renderSegments } from './audio/sources';
 import * as fx from './audio/process';
-import { encodeMp3, encodeWav } from './audio/encode';
+import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
 import { initialState, reducer } from './state/history';
 import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
 
@@ -30,6 +30,13 @@ function downloadFile(file: File) {
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
+/** Trabajo en curso: bloquea la interfaz y muestra progreso (0..1) y "Cancelar" si se puede. */
+interface Busy {
+  label: string;
+  progress?: number;
+  cancel?: () => void;
+}
+
 const fmt = (samples: number, sr: number) => {
   const t = Math.max(0, samples / sr);
   const m = Math.floor(t / 60);
@@ -44,7 +51,9 @@ export default function App() {
   const [spp, setSpp] = useState(1000); // muestras por píxel
   const [width, setWidth] = useState(300);
   const [playing, setPlaying] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const [toast, setToast] = useState<string | null>(null);
   const [exportSel, setExportSel] = useState(false);
   /** Archivo exportado esperando que el usuario toque "Guardar / Compartir" (iPhone). */
@@ -88,7 +97,7 @@ export default function App() {
   useEffect(() => {
     requestPersistence();
     engine.onEnded = () => setPlaying(false);
-    setBusy('Abriendo proyecto…');
+    setBusy({ label: 'Abriendo proyecto…' });
     loadProject(engine.sampleRate, resampleChannels)
       .then((res) => {
         if (!res) return;
@@ -140,7 +149,7 @@ export default function App() {
     const files = fileList ? Array.from(fileList) : [];
     if (!files.length) return;
     await engine.unlock().catch(() => {});
-    setBusy('Importando…');
+    setBusy({ label: 'Importando…' });
     try {
       let segs = mode === 'replace' ? [] : st.segments;
       for (const f of files) {
@@ -224,10 +233,28 @@ export default function App() {
   };
 
   /** Aplica un proceso a la selección (o a todo si no hay selección). */
-  const applyFx = (label: string, proc: fx.Processor) => {
+  const applyFx = async (label: string, spec: fx.FxSpec) => {
     if (!need(hasAudio, 'Importa un audio primero')) return;
     const [a, b] = sel ?? [0, total];
-    const out = proc(renderSegments(sliceRange(st.segments, a, b)), sr);
+    const input = renderSegments(sliceRange(st.segments, a, b));
+    let out: Float32Array[];
+    // Trozos cortos: directo (más rápido que arrancar un worker). Largos: en el worker.
+    if (b - a < sr * 10) out = fx.fxFromSpec(spec)(input, sr);
+    else {
+      const job = fxInWorker(input, sr, spec);
+      setBusy({ label: `${label}…`, cancel: job.cancel });
+      try {
+        out = await job.promise;
+      } catch (e) {
+        if (!(e instanceof CancelledError)) {
+          console.error(e);
+          say(`No se pudo aplicar ${label}`);
+        }
+        return;
+      } finally {
+        setBusy(null);
+      }
+    }
     const src = addSource(`${label}`, sr, out);
     dispatch({ type: 'edit', label, segments: compact(replaceRange(st.segments, a, b, [fullSegment(src)])), sel: sel ? [a, a + out[0].length] : null });
     say(sel ? `${label} aplicado a la selección` : `${label} aplicado a todo`);
@@ -272,13 +299,11 @@ export default function App() {
     if (!need(hasAudio, 'No hay audio para exportar')) return;
     const range = exportSel && sel ? sel : [0, total];
     const ch = renderSegments(sliceRange(st.segments, range[0], range[1]));
-    setBusy(kind === 'mp3' ? 'Creando MP3… 0%' : 'Creando WAV…');
-    await new Promise((r) => setTimeout(r, 30));
+    const label = kind === 'mp3' ? 'Creando MP3…' : 'Creando WAV…';
+    const job = encodeInWorker(kind, ch, sr, (p) => setBusy((b) => (b ? { ...b, progress: p } : b)));
+    setBusy({ label, progress: 0, cancel: job.cancel });
     try {
-      const blob =
-        kind === 'wav'
-          ? encodeWav(ch, sr)
-          : await encodeMp3(ch, sr, 192, (p) => setBusy(`Creando MP3… ${Math.round(p * 100)}%`));
+      const blob = await job.promise;
       const fname = `${name || 'onda'}${exportSel && sel ? ' (selección)' : ''}.${kind}`;
       const file = new File([blob], fname, { type: blob.type });
       // En iPhone/iPad, share() exige un toque reciente: como ya pasaron varios await,
@@ -286,8 +311,11 @@ export default function App() {
       if (isIOS && navigator.canShare?.({ files: [file] })) setReady(file);
       else downloadFile(file);
     } catch (e) {
-      console.error(e);
-      say('No se pudo exportar');
+      if (e instanceof CancelledError) say('Exportación cancelada');
+      else {
+        console.error(e);
+        say('No se pudo exportar');
+      }
     } finally {
       setBusy(null);
     }
@@ -321,7 +349,7 @@ export default function App() {
   handlers.current = { togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea')) return;
+      if ((e.target as HTMLElement).closest('input, textarea') || busyRef.current) return;
       const mod = e.ctrlKey || e.metaKey;
       const h = handlers.current;
       const k = e.key.toLowerCase();
@@ -442,13 +470,13 @@ export default function App() {
           <section>
             <h3>Procesar {sel ? 'selección' : 'todo'}</h3>
             <div className="grid">
-              <Btn icon="◢" label="Fade in" onClick={() => applyFx('Fade in', fx.fadeIn)} />
-              <Btn icon="◣" label="Fade out" onClick={() => applyFx('Fade out', fx.fadeOut)} />
-              <Btn icon="▲" label="Normalizar" onClick={() => applyFx('Normalizar', fx.normalize(-1))} />
-              <Btn icon="+" label="+3 dB" onClick={() => applyFx('+3 dB', fx.gainDb(3))} />
-              <Btn icon="−" label="−3 dB" onClick={() => applyFx('−3 dB', fx.gainDb(-3))} />
-              <Btn icon="∅" label="Silenciar" onClick={() => applyFx('Silenciar', fx.silence)} />
-              <Btn icon="⇆" label="Invertir" onClick={() => applyFx('Invertir', fx.reverse)} />
+              <Btn icon="◢" label="Fade in" onClick={() => applyFx('Fade in', { name: 'fadeIn' })} />
+              <Btn icon="◣" label="Fade out" onClick={() => applyFx('Fade out', { name: 'fadeOut' })} />
+              <Btn icon="▲" label="Normalizar" onClick={() => applyFx('Normalizar', { name: 'normalize', db: -1 })} />
+              <Btn icon="+" label="+3 dB" onClick={() => applyFx('+3 dB', { name: 'gain', db: 3 })} />
+              <Btn icon="−" label="−3 dB" onClick={() => applyFx('−3 dB', { name: 'gain', db: -3 })} />
+              <Btn icon="∅" label="Silenciar" onClick={() => applyFx('Silenciar', { name: 'silence' })} />
+              <Btn icon="⇆" label="Invertir" onClick={() => applyFx('Invertir', { name: 'reverse' })} />
             </div>
           </section>
 
@@ -481,7 +509,18 @@ export default function App() {
           </div>
         </div>
       )}
-      {busy && <div className="busy">{busy}</div>}
+      {busy && (
+        <div className="backdrop center" aria-busy>
+          <div className="busy" role="status">
+            <span>
+              {busy.label}
+              {busy.progress != null && ` ${Math.round(busy.progress * 100)}%`}
+            </span>
+            {busy.progress != null && <progress value={busy.progress} max={1} />}
+            {busy.cancel && <button onClick={busy.cancel}>Cancelar</button>}
+          </div>
+        </div>
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );

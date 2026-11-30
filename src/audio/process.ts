@@ -47,3 +47,29 @@ export const normalize =
     const g = Math.pow(10, targetDb / 20) / p;
     return map(ch, (v) => v * g);
   };
+
+/**
+ * Descripción serializable de un proceso, para mandarlo a un Web Worker
+ * (las funciones no se pueden enviar con postMessage).
+ */
+export type FxSpec =
+  | { name: 'fadeIn' | 'fadeOut' | 'silence' | 'reverse' }
+  | { name: 'normalize'; db: number }
+  | { name: 'gain'; db: number };
+
+export function fxFromSpec(spec: FxSpec): Processor {
+  switch (spec.name) {
+    case 'fadeIn':
+      return fadeIn;
+    case 'fadeOut':
+      return fadeOut;
+    case 'silence':
+      return silence;
+    case 'reverse':
+      return reverse;
+    case 'normalize':
+      return normalize(spec.db);
+    case 'gain':
+      return gainDb(spec.db);
+  }
+}

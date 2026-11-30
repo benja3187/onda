@@ -1,7 +1,7 @@
 import { Mp3Encoder } from '@breezystack/lamejs';
 
-/** WAV PCM 16-bit estéreo. */
-export function encodeWav(ch: Float32Array[], sampleRate: number): Blob {
+/** WAV PCM 16-bit estéreo. `onProgress` recibe 0..1 (se usa desde el worker). */
+export function encodeWav(ch: Float32Array[], sampleRate: number, onProgress?: (p: number) => void): Blob {
   const n = ch[0].length;
   const numCh = ch.length;
   const bytes = n * numCh * 2;
@@ -22,13 +22,16 @@ export function encodeWav(ch: Float32Array[], sampleRate: number): Blob {
   str(36, 'data');
   v.setUint32(40, bytes, true);
   let o = 44;
+  const every = 1 << 18;
   for (let i = 0; i < n; i++) {
+    if (onProgress && i % every === 0) onProgress(i / n);
     for (let c = 0; c < numCh; c++) {
       const s = Math.max(-1, Math.min(1, ch[c][i]));
       v.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
       o += 2;
     }
   }
+  onProgress?.(1);
   return new Blob([buf], { type: 'audio/wav' });
 }
 
