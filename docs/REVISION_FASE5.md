@@ -88,6 +88,21 @@ Fecha: 30-11-2026.
   los 5 estilos), Para redes, Atajos y Si algo falla. La bienvenida tiene "Ver la guía completa".
 - Verificación: e2e de pestañas (solo la pista elegida, ≥ 240 px; "Todas" vuelve), de altura (se recuerda) y de la
   guía. El e2e del automix ahora espera el autoguardado en vez de un tiempo fijo.
-- Pendiente para la próxima semana de uso: **asistente de IA en el PC** (Ollama + Qwen 2.5 3B junto a la Estación) que
-  entienda órdenes en lenguaje natural y aplique ajustes y mezclas.
 - [ ] Prueba manual en el iPhone: ¿la altura Grande se ve bien? ¿Las pestañas se pueden tocar con comodidad?
+
+## Después del plan: asistente de IA en el PC
+
+- **Ollama 0.40.19** instalado en el PC con el modelo **qwen2.5:3b** (1,9 GB, en la GPU). La Estación (v0.2.0) expone
+  `POST /asistente` y `/salud` informa si está listo. La salida del modelo está forzada a JSON con un esquema y se
+  valida dos veces (Estación y app).
+- **Panel "✨ Asistente de IA"**: escribir o dictar (🎤, reconocimiento del navegador), con ejemplos tocables. Las
+  acciones se aplican en `src/asistente/acciones.ts` (puro): volumen, paneo, mute/solo, efectos con preset, quitar
+  efectos, fades, ducking, destino, procesar (normalizar, quitar ruido o silencios, invertir, silenciar), renombrar,
+  marcador y maestro. Todo queda como **un solo paso de deshacer**; lo que no se pudo se muestra con ⚠.
+- Ajuste del prompt con ejemplos: con 13 órdenes reales de prueba, **13 bien** (antes de los ejemplos, 4 de 9), en
+  1–3 s cada una (la primera ~3 s mientras carga el modelo).
+- Verificación: 7 tests unitarios de acciones, 4 de pytest del endpoint (falso Ollama), 2 e2e (orden → proyecto →
+  deshacer; sin Estación).
+- [ ] Prueba manual: abrir la app publicada en Chrome con la Estación abierta, pedir 3–4 cosas reales y deshacer.
+- Límite conocido: el modelo de 3B a veces interpreta de más; si pasa, reformular la orden o deshacer.
+

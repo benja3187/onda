@@ -235,6 +235,28 @@ export const TEMAS: Tema[] = [
     ),
   },
   {
+    id: 'ia',
+    titulo: 'Asistente de IA',
+    cuerpo: (
+      <ul className="tips">
+        <li>
+          Abre <b>✨ Asistente de IA</b>, escribe o toca 🎤 y pide lo que quieras en español: "haz que la voz suene
+          clara", "baja la música 6 dB", "fade de salida de 3 segundos", "déjalo listo para TikTok".
+        </li>
+        <li>
+          Sabe ajustar volumen, paneo, mute y solo, efectos con presets, fades, ducking, destino de exportación,
+          normalizar, quitar ruido o silencios, marcadores y el maestro.
+        </li>
+        <li>
+          Todo lo que hace queda como <b>un solo paso</b>: si no te gusta, Deshacer.
+        </li>
+        <li>
+          Funciona en el PC con la Estación y Ollama abiertos (la IA corre en tu tarjeta de video).
+        </li>
+      </ul>
+    ),
+  },
+  {
     id: 'atajos',
     titulo: 'Atajos (PC)',
     cuerpo: (

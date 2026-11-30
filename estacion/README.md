@@ -24,6 +24,17 @@ Programa en Python que corre en tu PC (Windows + NVIDIA) y hace lo que el navega
 Cada resultado también se copia a **`OneDrive\Onda Estación`**. En el iPhone: Onda → "Estación PC" →
 **"+ Stems desde Archivos"** → elige los archivos de la canción.
 
+## Asistente de IA (opcional)
+
+El panel "✨ Asistente de IA" de Onda entiende órdenes en español ("baja la música cuando hablo y déjalo para
+TikTok") y las aplica al proyecto. El modelo corre en este PC con [Ollama](https://ollama.com):
+
+1. Instala Ollama (queda abierto en la bandeja del sistema al iniciar Windows).
+2. Una vez: `ollama pull qwen2.5:3b` (~1,9 GB).
+3. Abre la Estación como siempre. `/salud` indica si el asistente está listo.
+
+Otro modelo: variable de entorno `ONDA_MODELO_IA` (por ejemplo `qwen2.5:7b`, más lento en 4 GB de VRAM).
+
 ## Detalles
 
 - API en `http://127.0.0.1:8765`, que solo se puede usar desde este PC. Los endpoints están en `onda_estacion/app.py`.

@@ -8,6 +8,9 @@ import { MarkersPanel } from './components/MarkersPanel';
 import { StationPanel } from './components/StationPanel';
 import { AutomixPanel } from './components/AutomixPanel';
 import { Guide } from './components/Guide';
+import { AsistentePanel } from './components/AsistentePanel';
+import { Proceso, aplicarAcciones, contextoProyecto } from './asistente/acciones';
+import { duckingPoints, DUCK_DEFAULT } from './redes/dsp';
 import { RedesPanel } from './components/RedesPanel';
 import { SOCIAL, TEMPLATES, socialRange } from './redes/presets';
 import { longSilences } from './redes/dsp';
@@ -162,6 +165,7 @@ export default function App() {
   const [stemTab, setStemTab] = useState<string | null>(null);
   const [stationOpen, setStationOpen] = useState(false);
   const [automixOpen, setAutomixOpen] = useState(false);
+  const [iaOpen, setIaOpen] = useState(false);
   const [redesOpen, setRedesOpen] = useState(false);
   const [newSheet, setNewSheet] = useState(false);
   const [help, setHelp] = useState(false);
@@ -807,6 +811,58 @@ export default function App() {
     say(`Se quitaron ${gaps.length} silencios (${quitado.toFixed(1)} s)`);
   };
 
+  // ---------- Asistente de IA ----------
+  /** Procesa una pista entera para el asistente (mismo resultado que los botones de Procesar). */
+  const procesarPista = async (p: Project, trackId: string, proceso: Proceso): Promise<Project> => {
+    const t = p.tracks.find((x) => x.id === trackId);
+    if (!t || !trackLength(t)) return p;
+    const len = trackLength(t);
+    const ch = renderTrackRange(t, 0, len, (id) => getSource(id)?.channels);
+    let nt: Track;
+    if (proceso === 'quitar_silencios') {
+      nt = t;
+      for (const [a, b] of [...longSilences(ch, sr)].reverse()) nt = removeRange(nt, a, b);
+    } else {
+      const spec: fx.FxSpec =
+        proceso === 'normalizar'
+          ? { name: 'normalize', db: -1 }
+          : proceso === 'quitar_ruido'
+            ? { name: 'denoise', amount: 0.85 }
+            : proceso === 'invertir'
+              ? { name: 'reverse' }
+              : { name: 'silence' };
+      const job = fxInWorker(ch, sr, spec);
+      setBusy({ label: `Asistente: ${proceso.replace('_', ' ')} en ${t.name}…`, cancel: job.cancel });
+      try {
+        const out = await job.promise;
+        const src = addSource(`${t.name} (${proceso.replace('_', ' ')})`, sr, out);
+        nt = replaceRange(t, 0, len, { clips: [newClip(src.id, 0, out[0].length, 0)], length: out[0].length });
+      } finally {
+        setBusy(null);
+      }
+    }
+    return { ...p, tracks: p.tracks.map((x) => (x.id === trackId ? nt : x)) };
+  };
+
+  const runAsistente = async (acciones: Parameters<typeof aplicarAcciones>[1]) => {
+    const r = await aplicarAcciones(stRef.current.project, acciones, {
+      selectedTrackId: stRef.current.selectedTrack,
+      ducking: (p, voiceId, depth) => {
+        const voice = p.tracks.find((t) => t.id === voiceId)!;
+        const ch = renderTrackRange(voice, 0, trackLength(voice), (id) => getSource(id)?.channels);
+        const pts = duckingPoints(ch, p.sampleRate, { ...DUCK_DEFAULT, depth });
+        if (!pts.length) return null;
+        const music = p.tracks.filter((t) => t.id !== voiceId && t.kind !== 'sfx' && t.clips.length);
+        let next = p;
+        for (const m of music) next = editLane(next, m.id, { kind: 'volume' }, (l) => ({ ...l, points: pts, enabled: true }));
+        return next;
+      },
+      procesar: procesarPista,
+    });
+    if (r.project !== stRef.current.project) dispatch({ type: 'edit', label: 'Asistente', project: r.project });
+    return r;
+  };
+
   // ---------- Atajos de teclado (PC) ----------
   const handlers = useRef({ togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate, doAddMarker, jumpTo });
   handlers.current = { togglePlay, doCut, doCopy, doPaste, doDelete, doSplit, doDuplicate, doAddMarker, jumpTo };
@@ -1218,6 +1274,17 @@ export default function App() {
           )}
         </details>
       )}
+
+      <details className="panel" open={iaOpen} onToggle={(e) => setIaOpen((e.target as HTMLDetailsElement).open)}>
+        <summary>✨ Asistente de IA (háblale en español)</summary>
+        {iaOpen && (
+          <AsistentePanel
+            contexto={() => contextoProyecto(stRef.current.project, stRef.current.selectedTrack)}
+            onRun={runAsistente}
+            isIOS={isIOS}
+          />
+        )}
+      </details>
 
       <details className="panel" open={automixOpen} onToggle={(e) => setAutomixOpen((e.target as HTMLDetailsElement).open)}>
         <summary>Automix (mezclar canciones)</summary>

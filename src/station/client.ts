@@ -20,6 +20,8 @@ export interface Salud {
   salida: string;
   ytdlp: string;
   ocupada: boolean;
+  /** Asistente de IA (Ollama); falta en Estaciones antiguas. */
+  asistente?: { disponible: boolean; modelo: string; motivo?: string };
 }
 
 export interface Trabajo<R = unknown> {
@@ -91,6 +93,14 @@ export function separar(wav: Blob, modo: string, nombre: string) {
   f.append('nombre', nombre);
   return pedir<Trabajo<ResultadoSeparacion>>('/trabajos/separar', { method: 'POST', body: f }, 120000);
 }
+
+/** Orden en lenguaje natural → respuesta y acciones (el modelo puede tardar unos segundos la primera vez). */
+export const asistente = (texto: string, contexto: unknown, historial: { role: string; content: string }[]) =>
+  pedir<{ respuesta: string; acciones: import('../asistente/acciones').Accion[] }>(
+    '/asistente',
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto, contexto, historial }) },
+    180000,
+  );
 
 export const actualizar = () => pedir<Trabajo<{ ytdlp: string }>>('/trabajos/actualizar', { method: 'POST' });
 export const trabajo = <R>(id: string) => pedir<Trabajo<R>>(`/trabajos/${id}`);

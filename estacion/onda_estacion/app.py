@@ -10,6 +10,7 @@
   GET    /archivos/{id}            descarga un resultado (WAV)
   GET    /config · PUT /config     carpeta de salida (la que ve el iPhone)
   DELETE /cache                    vacía la caché de separaciones
+  POST   /asistente                {texto, contexto, historial} → {respuesta, acciones} (Ollama local)
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from . import VERSION
+from .asistente import Asistente
 from .config import ORIGENES, Config
 from .descargar import Descargador, es_link
 from .separar import MODOS, Separador, separar
@@ -58,12 +60,20 @@ class PedidoConfig(BaseModel):
     salida: str
 
 
+class PedidoAsistente(BaseModel):
+    texto: str
+    contexto: dict[str, Any] = {}
+    historial: list[dict[str, str]] = []
+
+
 def crear_app(
     cfg: Config,
     separador: Separador,
     descargador: Descargador,
     gpu: Callable[[], dict[str, Any]] = info_gpu,
+    asistente: Asistente | None = None,
 ) -> FastAPI:
+    ia = asistente or Asistente()
     app = FastAPI(title="Estación de Onda", version=VERSION)
     cola = Cola()
     app.state.cola = cola
@@ -115,7 +125,22 @@ def crear_app(
             "salida": str(cfg.salida),
             "ytdlp": descargador.version(),
             "ocupada": cola.ocupada(),
+            "asistente": ia.estado(),
         }
+
+    @app.post("/asistente")
+    def pedir_asistente(p: PedidoAsistente) -> dict[str, Any]:
+        texto = p.texto.strip()[:1000]
+        if not texto:
+            raise HTTPException(400, "Escribe qué quieres hacer")
+        estado = ia.estado()
+        if not estado["disponible"]:
+            raise HTTPException(503, estado.get("motivo", "El asistente no está disponible"))
+        historial = [m for m in p.historial if m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str)]
+        try:
+            return ia.pedir(texto, p.contexto, historial)
+        except OSError as e:
+            raise HTTPException(503, f"Ollama no respondió: {e}") from e
 
     @app.get("/config")
     def ver_config() -> dict[str, str]:

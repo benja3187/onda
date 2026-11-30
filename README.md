@@ -107,6 +107,14 @@ Si no suena, revisa el interruptor de silencio del iPhone.
   Con el estilo **Sin voz (stems)**, la Estación quita la voz de la canción que sale para que no se pisen dos voces
   (sin la Estación, la voz se atenúa con EQ).
 
+### ✨ Asistente de IA (PC)
+- Abre el panel **Asistente de IA**, escribe o toca 🎤 y di lo que quieres: *"haz que la voz suene clara"*, *"baja la
+  música 6 dB"*, *"fade de salida de 3 segundos"*, *"déjalo listo para TikTok"*.
+- Puede ajustar volumen, paneo, mute/solo, efectos con presets, fades, ducking, destino de exportación, normalizar,
+  quitar ruido o silencios, marcadores y el maestro. Todo queda como **un solo paso**: Deshacer lo revierte.
+- Necesita la Estación y Ollama en el PC (ver `estacion/README.md`). El modelo corre en tu PC; el proyecto no sale de
+  él.
+
 ### Atajos en PC
 | Tecla | Acción |
 |---|---|

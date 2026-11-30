@@ -279,3 +279,18 @@ kbd { background: #1d212a; border: 1px solid var(--line); border-radius: 4px; pa
 .guide-chips button { padding: 8px 12px; min-height: 40px; border-radius: 20px; }
 .guide-chips button.on { background: #12312c; border-color: var(--accent); color: #fff; }
 .guide-modes td:first-child { white-space: nowrap; vertical-align: top; padding-right: 10px; }
+
+/* Asistente de IA */
+.ia-chat { list-style: none; padding: 0; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; max-height: 50vh; overflow: auto; }
+.ia-chat li { padding: 8px 10px; border-radius: 12px; max-width: 92%; }
+.ia-chat li p { margin: 2px 0; }
+.ia-chat li.tu { align-self: flex-end; background: #12312c; }
+.ia-chat li.ia { align-self: flex-start; background: #1a1f28; }
+.ia-hecho { color: #5eead4; font-size: 0.9em; }
+.ia-error { color: #fbbf24; font-size: 0.9em; }
+.ia-form { display: flex; gap: 6px; }
+.ia-form input { flex: 1; min-width: 0; min-height: 44px; font-size: 16px; }
+.ia-form button { min-height: 44px; }
+.ia-form button.on { background: #7f1d1d; }
+.ia-ejemplos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.ia-ejemplos button { font-size: 0.85em; padding: 6px 10px; border-radius: 16px; text-align: left; }
