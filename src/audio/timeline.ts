@@ -124,3 +124,25 @@ export function referencedSourceIds(lists: (Segment[] | null | undefined)[]): Se
   for (const l of lists) if (l) for (const s of l) ids.add(s.sourceId);
   return ids;
 }
+
+/**
+ * Reescala posiciones de segmentos al cambiar la frecuencia de muestreo
+ * (p. ej. proyecto creado a 44,1 kHz y abierto en un dispositivo a 48 kHz).
+ * `lengthOf` da el largo del source ya re-muestreado, para no pasarse del final.
+ * Se usa el mismo redondeo en ambos extremos, así dos segmentos contiguos del
+ * mismo source siguen siendo contiguos. Los que quedan vacíos se descartan.
+ */
+export function rescaleSegments(
+  segs: Segment[],
+  ratio: number,
+  lengthOf: (sourceId: string) => number = () => Infinity,
+): Segment[] {
+  const out: Segment[] = [];
+  for (const s of segs) {
+    const max = lengthOf(s.sourceId);
+    const start = Math.min(Math.round(s.start * ratio), max);
+    const end = Math.min(Math.round(s.end * ratio), max);
+    if (end > start) out.push({ ...s, start, end });
+  }
+  return out;
+}

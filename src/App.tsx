@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Waveform } from './components/Waveform';
-import { engine, decodeFile } from './audio/engine';
+import { engine, decodeFile, resampleChannels } from './audio/engine';
 import {
   compact,
   insertAt,
@@ -88,16 +88,30 @@ export default function App() {
   useEffect(() => {
     requestPersistence();
     engine.onEnded = () => setPlaying(false);
-    loadProject()
-      .then((doc) => {
-        if (doc && doc.segments.length) {
+    setBusy('Abriendo proyecto…');
+    loadProject(engine.sampleRate, resampleChannels)
+      .then((res) => {
+        if (!res) return;
+        const { doc, resampledFrom } = res;
+        if (doc.segments.length) {
           dispatch({ type: 'load', segments: doc.segments });
           setName(doc.name);
           const len = totalLength(doc.segments);
           setSpp(Math.max(1, len / Math.max(300, window.innerWidth - 32)));
         }
+        if (resampledFrom) {
+          const k = (r: number) => `${(r / 1000).toLocaleString('es')} kHz`;
+          say(`Proyecto convertido de ${k(resampledFrom)} a ${k(engine.sampleRate)}`, 4000);
+        }
       })
-      .finally(() => (loaded.current = true));
+      .catch((e) => {
+        console.error(e);
+        say('No se pudo abrir el proyecto guardado', 5000);
+      })
+      .finally(() => {
+        loaded.current = true;
+        setBusy(null);
+      });
   }, []);
 
   // ---------- Autoguardado ----------

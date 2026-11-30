@@ -114,6 +114,31 @@ class AudioEngine {
 
 export const engine = new AudioEngine();
 
+/**
+ * Re-muestrea canales a otra frecuencia con OfflineAudioContext (calidad del navegador).
+ * Se usa al abrir un proyecto guardado con una frecuencia distinta a la del dispositivo.
+ */
+export async function resampleChannels(ch: Float32Array[], fromRate: number, toRate: number): Promise<Float32Array[]> {
+  if (fromRate === toRate) return ch;
+  const OAC: typeof OfflineAudioContext = window.OfflineAudioContext || (window as any).webkitOfflineAudioContext;
+  const outLen = Math.max(1, Math.round((ch[0].length * toRate) / fromRate));
+  const off = new OAC(ch.length, outLen, toRate);
+  const inBuf = off.createBuffer(ch.length, ch[0].length, fromRate);
+  ch.forEach((c, i) => inBuf.copyToChannel(c as Float32Array<ArrayBuffer>, i));
+  const node = off.createBufferSource();
+  node.buffer = inBuf;
+  node.connect(off.destination);
+  node.start();
+  const rendered: AudioBuffer = await new Promise((res, rej) => {
+    off.oncomplete = (e) => res(e.renderedBuffer);
+    const p = off.startRendering();
+    if (p && typeof p.catch === 'function') p.catch(rej);
+  });
+  const out: Float32Array[] = [];
+  for (let c = 0; c < rendered.numberOfChannels; c++) out.push(rendered.getChannelData(c).slice());
+  return out;
+}
+
 /** Decodifica audio o video (extrae la pista de audio) a la frecuencia del proyecto. */
 export async function decodeFile(file: File): Promise<Float32Array[]> {
   const data = await file.arrayBuffer();

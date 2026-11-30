@@ -1,5 +1,5 @@
 import { get, set, del, keys } from 'idb-keyval';
-import { Segment } from '../audio/timeline';
+import { Segment, rescaleSegments } from '../audio/timeline';
 import { Source, putSource, getSource, clearSources } from '../audio/sources';
 
 /**
@@ -74,19 +74,47 @@ export async function saveProject(doc: ProjectDoc, keep: Set<string>) {
   await deleteUnused(keep);
 }
 
-export async function loadProject(): Promise<ProjectDoc | null> {
-  const doc = (await get('project')) as ProjectDoc | undefined;
+export type Resampler = (ch: Float32Array[], fromRate: number, toRate: number) => Promise<Float32Array[]>;
+
+export interface LoadResult {
+  doc: ProjectDoc;
+  /** Frecuencia original si hubo que re-muestrear, o null. */
+  resampledFrom: number | null;
+}
+
+/**
+ * Abre el proyecto guardado. Si se guardó con otra frecuencia de muestreo
+ * (otro dispositivo, o el iPhone cambió de 44,1 a 48 kHz), re-muestrea los
+ * sources a `targetRate`, reescala los segmentos y vuelve a guardar todo.
+ */
+export async function loadProject(targetRate: number, resample: Resampler): Promise<LoadResult | null> {
+  let doc = (await get('project')) as ProjectDoc | undefined;
   if (!doc) return null;
   const ids = new Set(doc.segments.map((s) => s.sourceId));
+  const needs = doc.sampleRate !== targetRate;
+  const lengths = new Map<string, number>();
   for (const id of ids) {
     const s = (await get(`${SRC}${id}`)) as StoredSource | undefined;
     if (!s) continue;
-    putSource({ id: s.id, name: s.name, sampleRate: s.sampleRate, channels: [toF32(s.left), toF32(s.right)] });
-    saved.add(s.id);
+    let channels = [toF32(s.left), toF32(s.right)];
+    if (s.sampleRate !== targetRate) channels = await resample(channels, s.sampleRate, targetRate);
+    const src: Source = { id: s.id, name: s.name, sampleRate: targetRate, channels };
+    putSource(src);
+    lengths.set(id, channels[0].length);
+    if (s.sampleRate !== targetRate) await saveSource(src);
+    else saved.add(s.id);
+  }
+  // Segmentos cuyo source no existe se descartan (evita una onda "fantasma" en silencio).
+  let segments = doc.segments.filter((s) => lengths.has(s.sourceId));
+  if (needs) segments = rescaleSegments(segments, targetRate / doc.sampleRate, (id) => lengths.get(id) ?? 0);
+  const from = needs ? doc.sampleRate : null;
+  if (needs || segments.length !== doc.segments.length) {
+    doc = { ...doc, segments, sampleRate: targetRate };
+    await set('project', doc);
   }
   // El historial de deshacer no se guarda: lo que no usa el proyecto ya no sirve.
   await deleteUnused(ids).catch(() => {});
-  return doc;
+  return { doc, resampledFrom: from };
 }
 
 /** Borra el proyecto y todos los audios guardados. */
