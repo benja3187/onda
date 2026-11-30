@@ -117,3 +117,75 @@ test('automix de 5 canciones: análisis, mix en < 30 s y transiciones en el beat
   await expect(page.getByLabel('Estilo de la transición 2')).toHaveValue('echo');
   expect(errors).toEqual([]);
 });
+
+test('automix "sin voz": la Estación quita la voz de la canción que sale', async ({ page }) => {
+  test.setTimeout(180_000);
+  const errors = watchErrors(page);
+  await page.goto('./');
+  await page.evaluate(() => localStorage.setItem('onda.tutorial', '1'));
+  await page.evaluate(() => indexedDB.deleteDatabase('keyval-store'));
+  await page.reload();
+
+  // Estación simulada: separa en 4 stems (tonos) al instante
+  const pedidos: string[] = [];
+  let separar = '';
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': '*', 'Access-Control-Allow-Headers': '*' };
+  await page.route('http://127.0.0.1:8765/**', async (route) => {
+    const req = route.request();
+    const ruta = new URL(req.url()).pathname;
+    pedidos.push(ruta);
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    const json = (b: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(b), headers: cors });
+    const job = { id: 's1', tipo: 'separar', descripcion: '', progreso: 1, mensaje: 'Listo', error: null, posicion: null };
+    if (ruta === '/salud') return json({ app: 'onda-estacion', version: '0.1.0', gpu: { cuda: true }, modelos: [], modos: [], salida: '', ytdlp: '', ocupada: false });
+    if (ruta === '/trabajos/separar') {
+      separar = req.postDataBuffer()!.toString('latin1');
+      return json({ ...job, estado: 'en_cola', resultado: null });
+    }
+    if (ruta === '/trabajos/s1')
+      return json({
+        ...job,
+        estado: 'listo',
+        resultado: { nombre: 'uno', modo: 'rapido4', desde_cache: false, carpeta: null, stems: ['Voz', 'Batería', 'Bajo', 'Otros'].map((nombre, i) => ({ nombre, archivo: `f-${i}` })) },
+      });
+    if (ruta.startsWith('/archivos/'))
+      return route.fulfill({ status: 200, contentType: 'audio/wav', body: toWav(clickTrack({ bpm: 120, seconds: 30, sampleRate: SR, offset: 0.2, chord: [110] }), SR), headers: cors });
+    return route.fulfill({ status: 404, headers: cors });
+  });
+
+  const files = [
+    { name: 'uno.wav', bpm: 120, chord: [220, 261.63, 329.63], offset: 0.2 },
+    { name: 'dos.wav', bpm: 120, chord: [261.63, 329.63, 392], offset: 0.33 },
+  ].map((t) => ({ name: t.name, mimeType: 'audio/wav', buffer: toWav(clickTrack({ bpm: t.bpm, seconds: 30, sampleRate: SR, offset: t.offset, chord: t.chord }), SR) }));
+  await page.locator('summary', { hasText: 'Automix' }).click();
+  await page.getByTestId('automix-in').setInputFiles(files);
+  await expect(page.locator('.am-list li').nth(1)).toContainText(/BPM/, { timeout: 60_000 });
+  await page.getByLabel('Estilo de transición').selectOption('novoz');
+  await page.getByRole('button', { name: 'Crear mix' }).click();
+  await expect(page.locator('.toast', { hasText: 'Mix de 2 canciones' })).toBeVisible({ timeout: 60_000 });
+
+  // Se separó solo la canción que sale, en modo rápido, y no se bajó el stem de voz
+  expect(separar).toContain('rapido4');
+  expect(pedidos.filter((r) => r === '/trabajos/separar')).toHaveLength(1);
+  expect(pedidos).not.toContain('/archivos/f-0');
+  expect(pedidos).toContain('/archivos/f-1');
+  await expect(page.locator('.am-list li').first()).toContainText('sin voz lista');
+
+  // La pista A sigue con el instrumental en el mismo punto de la canción, un compás antes de la transición
+  await page.waitForTimeout(1200);
+  const r = await idb<{ clips: { sourceId: string; srcStart: number; srcEnd: number; position: number }[]; names: Record<string, string>; mk: number; sr: number }>(
+    page,
+    `const p = await get('project');
+     const names = {};
+     for (const c of p.tracks[0].clips) names[c.sourceId] = (await get('src:' + c.sourceId))?.name;
+     return { clips: p.tracks[0].clips, names, mk: p.markers[0].position, sr: p.sampleRate };`,
+  );
+  expect(r.clips).toHaveLength(2);
+  const [voz, inst] = r.clips;
+  expect(r.names[inst.sourceId]).toMatch(/instrumental/);
+  expect(inst.srcStart).toBe(voz.srcEnd);
+  expect(inst.position).toBe(voz.position + voz.srcEnd);
+  expect((r.mk - inst.position) / r.sr).toBeCloseTo(2, 1); // un compás a 120 BPM
+  await expect(page.getByLabel('Estilo de la transición 1')).toHaveValue('novoz');
+  expect(errors).toEqual([]);
+});

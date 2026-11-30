@@ -2,7 +2,20 @@ import { useRef, useState } from 'react';
 import { Project } from '../project/model';
 import { Analysis } from '../automix/analysis';
 import { analyzeSource } from '../automix/analyze';
-import { DEFAULT_OPTIONS, MixOptions, MixPlan, STYLES, Song, Style, autoOrder, buildMixProject, planMix } from '../automix/mix';
+import {
+  DEFAULT_OPTIONS,
+  MixOptions,
+  MixPlan,
+  STYLES,
+  Song,
+  Style,
+  autoOrder,
+  buildMixProject,
+  instrumentalFrom,
+  needsInstrumental,
+  planMix,
+} from '../automix/mix';
+import * as st from '../station/client';
 import { addSource, getSource } from '../audio/sources';
 import { decodeFile } from '../audio/engine';
 import { timeStretch } from '../audio/stretch';
@@ -26,6 +39,8 @@ interface Item {
   name: string;
   analysis: Analysis | null;
   error?: string;
+  /** Source instrumental (sin voz) hecho con la Estación. */
+  instrumental?: string;
 }
 
 const fmtTime = (samples: number, sr: number) => {
@@ -40,6 +55,9 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
   const fileIn = useRef<HTMLInputElement>(null);
   // Canciones ya ajustadas de tempo (id@factor → source), para regenerar rápido
   const stretched = useRef(new Map<string, { sourceId: string; length: number }>());
+  // Instrumentales ya separados (id de la canción → source), sobreviven a reordenar
+  const instrumentals = useRef(new Map<string, string>());
+  const cancelSep = useRef(false);
   const sr = project.sampleRate;
 
   const analyzeAll = async (list: Item[]) => {
@@ -101,22 +119,82 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
 
   const ready = items.filter((i): i is Item & { analysis: Analysis } => !!i.analysis);
 
+  /**
+   * Versión instrumental de cada canción que sale en una transición "sin voz":
+   * la Estación separa la canción (4 stems, rápido) y se suman todos menos la voz.
+   * Sin Estación devuelve las canciones tal cual (el mix atenúa la voz con EQ).
+   */
+  const withInstrumentals = async (songs: Song[], p: MixPlan): Promise<Song[]> => {
+    const need = [...new Set(p.transitions.filter((t) => needsInstrumental(t.style)).map((t) => t.from))].filter(
+      (i) => !songs[i].instrumental && !instrumentals.current.has(songs[i].id),
+    );
+    if (need.length) {
+      try {
+        await st.salud();
+      } catch {
+        say('Estación PC no conectada: en "Sin voz" la voz se atenúa con EQ. Abre iniciar_estacion.bat para quitarla.', 6000);
+        return songs;
+      }
+      cancelSep.current = false;
+      const cancel = () => {
+        cancelSep.current = true;
+      };
+      for (const [k, i] of need.entries()) {
+        const song = songs[i];
+        const src = getSource(song.id)!;
+        const label = `Quitando la voz ${k + 1} de ${need.length}: ${song.name}`;
+        setBusy({ label: `${label}…`, progress: k / need.length, cancel });
+        const res = await st.separarYEsperar(
+          st.wavDe(src.channels, sr, 0, src.channels[0].length),
+          'rapido4',
+          song.name,
+          (t) =>
+            setBusy({
+              label: `${label} · ${t.estado === 'en_cola' ? 'en cola' : t.mensaje}`,
+              progress: (k + t.progreso * 0.9) / need.length,
+              cancel,
+            }),
+          () => cancelSep.current,
+        );
+        setBusy({ label: `${label} · trayendo los stems…`, progress: (k + 0.95) / need.length });
+        const stems: { nombre: string; channels: Float32Array[] }[] = [];
+        for (const x of res.stems) {
+          if (/^voz$/i.test(x.nombre)) continue;
+          const buf = await st.archivo(x.archivo);
+          stems.push({ nombre: x.nombre, channels: await decodeFile(new File([buf], `${x.nombre}.wav`, { type: 'audio/wav' })) });
+        }
+        const inst = addSource(`${song.name} (instrumental)`, sr, instrumentalFrom(stems, src.channels[0].length));
+        instrumentals.current.set(song.id, inst.id);
+      }
+      setItems((cur) => cur.map((it) => (instrumentals.current.has(it.id) ? { ...it, instrumental: instrumentals.current.get(it.id) } : it)));
+    }
+    return songs.map((x) => (instrumentals.current.has(x.id) ? { ...x, instrumental: instrumentals.current.get(x.id) } : x));
+  };
+
   /** Ajusta el tempo de las canciones que lo necesitan (una sola vez por factor) y arma el proyecto. */
-  const build = async (songs: Song[], overrides: Record<number, Style>) => {
+  const build = async (songs0: Song[], overrides: Record<number, Style>) => {
     const t0 = performance.now();
-    const p = planMix(songs, { ...opt, styleOverrides: overrides });
-    const todo = p.placements.filter((pl) => pl.rate !== 1 && !stretched.current.has(`${pl.songId}@${pl.rate.toFixed(5)}`));
-    for (const [i, pl] of todo.entries()) {
-      const s = getSource(pl.songId)!;
-      setBusy({ label: `Ajustando tempo ${i + 1} de ${todo.length}: ${songs.find((x) => x.id === pl.songId)?.name}…`, progress: i / todo.length });
-      const out = await timeStretch(s.channels, sr, pl.rate);
-      const ns = addSource(`${s.name} (${(p.bpm).toFixed(1)} BPM)`, sr, out);
-      stretched.current.set(`${pl.songId}@${pl.rate.toFixed(5)}`, { sourceId: ns.id, length: ns.channels[0].length });
+    const mixOpt = { ...opt, styleOverrides: overrides };
+    const songs = await withInstrumentals(songs0, planMix(songs0, mixOpt));
+    const p = planMix(songs, mixOpt);
+    // Factor de tempo de cada source: la canción y su instrumental se ajustan igual
+    const rateOf = new Map<string, number>();
+    for (const [i, pl] of p.placements.entries()) {
+      rateOf.set(pl.songId, pl.rate);
+      if (songs[i].instrumental) rateOf.set(songs[i].instrumental!, pl.rate);
+    }
+    const todo = [...rateOf].filter(([id, r]) => r !== 1 && !stretched.current.has(`${id}@${r.toFixed(5)}`));
+    for (const [i, [id, rate]] of todo.entries()) {
+      const s = getSource(id)!;
+      setBusy({ label: `Ajustando tempo ${i + 1} de ${todo.length}: ${s.name}…`, progress: i / todo.length });
+      const out = await timeStretch(s.channels, sr, rate);
+      const ns = addSource(`${s.name} (${p.bpm.toFixed(1)} BPM)`, sr, out);
+      stretched.current.set(`${id}@${rate.toFixed(5)}`, { sourceId: ns.id, length: ns.channels[0].length });
     }
     setBusy(null);
     const proj = buildMixProject(project, songs, p, (id) => {
-      const pl = p.placements.find((x) => x.songId === id)!;
-      if (pl.rate !== 1) return stretched.current.get(`${id}@${pl.rate.toFixed(5)}`)!;
+      const rate = rateOf.get(id) ?? 1;
+      if (rate !== 1) return stretched.current.get(`${id}@${rate.toFixed(5)}`)!;
       return { sourceId: id, length: getSource(id)!.channels[0].length };
     });
     onApply(proj, 'Automix');
@@ -156,6 +234,7 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
                 {it.analysis
                   ? `${it.analysis.bpm.toFixed(1)} BPM · ${it.analysis.camelot} · ${it.analysis.lufs.toFixed(0)} LUFS · ${fmtTime(it.analysis.length, it.analysis.sampleRate)}`
                   : (it.error ?? 'analizando…')}
+                {it.instrumental ? ' · sin voz lista' : ''}
               </span>
               <button onClick={() => move(i, -1)} disabled={i === 0} aria-label={`Subir ${it.name}`}>
                 ↑
@@ -235,7 +314,7 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
                 ).catch((e) => {
                   console.error(e);
                   setBusy(null);
-                  say('No se pudo crear el mix');
+                  say(e instanceof Error && e.message ? `No se pudo crear el mix: ${e.message}` : 'No se pudo crear el mix', 6000);
                 });
               }}
             >
@@ -269,7 +348,11 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
                   aria-label={`Estilo de la transición ${i + 1}`}
                   onChange={(e) => {
                     const overrides = { ...plan.overrides, [i]: e.target.value as Style };
-                    build(plan.songs, overrides).catch(() => say('No se pudo regenerar'));
+                    build(plan.songs, overrides).catch((e) => {
+                      console.error(e);
+                      setBusy(null);
+                      say(e instanceof Error && e.message ? `No se pudo regenerar: ${e.message}` : 'No se pudo regenerar', 6000);
+                    });
                   }}
                 >
                   {Object.entries(STYLES).map(([k, v]) => (
@@ -293,6 +376,10 @@ export function AutomixPanel({ project, onApply, onListen, say, setBusy }: Props
       )}
       <p className="muted hint">
         El mix queda como pistas, clips y automatizaciones normales: puedes mover, recortar y retocar todo a mano.
+      </p>
+      <p className="muted hint">
+        «Sin voz (stems)»: la Estación PC quita la voz de la canción que sale, así no se pisan dos voces. Sin la Estación
+        (o en el iPhone), la voz se atenúa con EQ.
       </p>
     </div>
   );

@@ -7,6 +7,8 @@
  * de OneDrive y se importan con "+ Stems desde Archivos".
  */
 
+import { interleave, wavFloatHeader } from '../project/backup';
+
 export const ESTACION = 'http://127.0.0.1:8765';
 
 export interface Salud {
@@ -123,4 +125,27 @@ export function agruparStems(nombres: string[]): { grupo: string; stem: string; 
     const i = base.lastIndexOf(' - ');
     return i > 0 ? { grupo: base.slice(0, i), stem: base.slice(i + 3), indice } : { grupo: base, stem: base, indice };
   });
+}
+
+/** WAV de 32 bits flotante (sin pérdida) de un rango de canales, armado por partes. */
+export function wavDe(channels: Float32Array[], sampleRate: number, a: number, b: number): Blob {
+  const parts: BlobPart[] = [wavFloatHeader(b - a, sampleRate, 2) as BlobPart];
+  const ch = [channels[0], channels[1] ?? channels[0]];
+  for (let i = a; i < b; i += 1 << 16) parts.push(interleave(ch, i, Math.min(b, i + (1 << 16))) as BlobPart);
+  return new Blob(parts, { type: 'audio/wav' });
+}
+
+/** Separa y espera el resultado; lanza un error con un mensaje claro si falla. */
+export async function separarYEsperar(
+  wav: Blob,
+  modo: string,
+  nombre: string,
+  onProgreso: (t: Trabajo<ResultadoSeparacion>) => void,
+  cancelado: () => boolean = () => false,
+): Promise<ResultadoSeparacion> {
+  const t0 = await separar(wav, modo, nombre);
+  const fin = await esperar<ResultadoSeparacion>(t0.id, onProgreso, cancelado);
+  if (fin.estado === 'cancelado') throw new Error('Cancelado');
+  if (fin.estado !== 'listo' || !fin.resultado) throw new Error(fin.error ?? 'La Estación falló');
+  return fin.resultado;
 }

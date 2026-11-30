@@ -11,20 +11,26 @@ import { Effect, Project, Track, newClip, newTrack } from '../project/model';
 import { newEffect } from '../project/effects';
 import { AutoLane, AutoPoint } from '../project/automation';
 
-export type Style = 'crossfade' | 'eqswap' | 'cut' | 'echo';
+export type Style = 'crossfade' | 'eqswap' | 'cut' | 'echo' | 'novoz';
 
 export const STYLES: Record<Style, string> = {
   crossfade: 'Crossfade',
   eqswap: 'Intercambio de graves (EQ)',
   cut: 'Corte en el beat',
   echo: 'Salida con eco',
+  novoz: 'Sin voz (stems)',
 };
+
+/** Estilos que necesitan la versión instrumental de la canción que sale. */
+export const needsInstrumental = (s: Style) => s === 'novoz';
 
 export interface Song {
   /** Id del source original. */
   id: string;
   name: string;
   analysis: Analysis;
+  /** Source con la versión instrumental (stems sin voz, alineada muestra a muestra con el original). */
+  instrumental?: string;
 }
 
 export interface MixOptions {
@@ -144,7 +150,7 @@ export function planMix(songs: Song[], opt: MixOptions): MixPlan {
       notes.push(`Tempo muy distinto (${a.bpm.toFixed(1)} → ${b.bpm.toFixed(1)} BPM): corte en el beat`);
     }
     let bars: number = style === 'cut' ? 0 : style === 'echo' ? 1 : opt.bars;
-    if (!keyOk && (style === 'crossfade' || style === 'eqswap') && bars > 4) {
+    if (!keyOk && (style === 'crossfade' || style === 'eqswap' || style === 'novoz') && bars > 4) {
       bars = 4;
       notes.push(`Tonalidades poco compatibles (${a.camelot} → ${b.camelot}): transición corta`);
     }
@@ -160,9 +166,11 @@ export function planMix(songs: Song[], opt: MixOptions): MixPlan {
     // Si la canción es muy corta para frases de 8, usar el último compás posible
     if (start <= downA + barA) start = downA + Math.max(1, Math.floor((endA - lenT - downA) / barA)) * barA;
     // La transición no puede empezar antes de que termine la anterior de esta canción
-    const prevEnd = transitions.length ? transitions[transitions.length - 1].end : 0;
+    // (en "sin voz", la voz de A se va un compás antes: también tiene que caber)
+    const prevEnd = (transitions.length ? transitions[transitions.length - 1].end : 0) + (style === 'novoz' ? barA : 0);
     while (start < prevEnd + barA && start + barA + lenT <= endA) start += barA;
     const end = start + lenT;
+    if (style === 'novoz' && !songs[i].instrumental) notes.push('Sin stems de esta canción: la voz se atenúa con EQ en vez de quitarse');
     // B entra con su primer downbeat justo en el inicio de la transición
     const posB = Math.round(start - b.firstDownbeat / rb);
     if (posB < position) notes.push('La canción entrante tiene una intro larga: empieza antes de lo ideal');
@@ -184,22 +192,32 @@ const vol = (pos: number, value: number): AutoPoint => ({ pos: Math.max(0, Math.
 /**
  * Proyecto con el mix: dos pistas, clips (con el source ya ajustado de tempo),
  * efectos neutros (EQ y delay) y automatización por transición. Agrega un
- * marcador en cada transición. `sourceFor` da el source a usar por canción
- * (el ajustado si rate ≠ 1) y su largo.
+ * marcador en cada transición. `sourceFor` da el source a usar por cada source
+ * original (canción o su instrumental; el ajustado si rate ≠ 1) y su largo.
+ *
+ * "Sin voz": un compás antes de la transición, el clip de A sigue con su
+ * instrumental (mismo punto de la canción, así que no se nota el corte) y luego
+ * sale como en el intercambio de graves. Así nunca suenan dos voces a la vez.
+ * Sin instrumental, la voz de A se atenúa con los medios del EQ.
  */
 export function buildMixProject(
   base: Project,
   songs: Song[],
   plan: MixPlan,
-  sourceFor: (songId: string) => { sourceId: string; length: number },
+  sourceFor: (sourceId: string) => { sourceId: string; length: number },
 ): Project {
   const lanes = [0, 1].map((i) => ({
     track: newTrack(i === 0 ? 'Automix A' : 'Automix B', [], 'audio'),
     vol: [] as AutoPoint[],
     low: [] as AutoPoint[],
+    mid: [] as AutoPoint[],
     echo: [] as AutoPoint[],
   }));
-  const needEq = plan.transitions.some((t) => t.style === 'eqswap');
+  const needEq = plan.transitions.some((t) => t.style === 'eqswap' || t.style === 'novoz');
+  const bar = (60 / Math.max(1, plan.bpm)) * 4 * base.sampleRate;
+  // Dónde pasa cada canción a su instrumental (posición en la línea de tiempo)
+  const instAt = new Map<number, number>();
+  for (const t of plan.transitions) if (t.style === 'novoz' && songs[t.from].instrumental) instAt.set(t.from, Math.round(t.start - bar));
   const needEcho = plan.transitions.some((t) => t.style === 'echo');
   const eqs = lanes.map(() => newEffect('eq3'));
   const delays = lanes.map(() => {
@@ -210,8 +228,18 @@ export function buildMixProject(
   for (const [i, p] of plan.placements.entries()) {
     const s = sourceFor(p.songId);
     const end = Math.max(1, Math.min(s.length, p.end));
-    const clip = { ...newClip(s.sourceId, 0, end, Math.max(0, Math.round(p.position))), gain: p.gainDb, fadeOut: Math.min(end, 64) };
+    const pos = Math.max(0, Math.round(p.position));
+    const at = instAt.get(i);
+    const cut = at == null ? end : Math.max(1, Math.min(end - 1, at - pos));
+    const X = 256; // ~5 ms de fundido cruzado entre la versión con voz y la instrumental
+    const clip = { ...newClip(s.sourceId, 0, cut, pos), gain: p.gainDb, fadeOut: Math.min(cut, at == null ? 64 : X) };
     lanes[i % 2].track.clips.push(clip);
+    if (at != null && cut < end) {
+      const inst = sourceFor(songs[i].instrumental!);
+      const iend = Math.min(end, inst.length);
+      if (iend > cut)
+        lanes[i % 2].track.clips.push({ ...newClip(inst.sourceId, cut, iend, pos + cut), gain: p.gainDb, fadeIn: X, fadeOut: Math.min(iend - cut, 64) });
+    }
   }
 
   for (const t of plan.transitions) {
@@ -235,9 +263,16 @@ export function buildMixProject(
         B.vol.push(vol(start - 1, -60), vol(start, 0));
         A.vol.push(vol(start - 1, 0), vol(start, -60));
         break;
+      case 'novoz':
+        // Como el intercambio de graves; sin instrumental, además bajan los medios (la voz) de A
+        B.vol.push(vol(start, -60), vol(mid, 0));
+        B.low.push(vol(start - 1, 0), vol(start, -15), vol(mid - 1, -15), vol(mid, 0));
+        A.low.push(vol(mid - 1, 0), vol(mid, -15), vol(end, -15), vol(end + 1, 0));
+        A.vol.push(vol(mid, 0), vol(end, -60));
+        if (!instAt.has(t.from)) A.mid.push(vol(start - bar, 0), vol(start, -12), vol(end, -12), vol(end + 1, 0));
+        break;
       case 'echo': {
         // El eco de A sube en el último compás y su cola sigue sonando cuando entra B
-        const bar = (60 / Math.max(1, plan.bpm)) * 4 * base.sampleRate;
         A.echo.push(vol(start - bar, 0), vol(start, 70), vol(start + 4 * bar, 70), vol(start + 4 * bar + 1, 0));
         B.vol.push(vol(start - 1, -60), vol(start, 0));
         break;
@@ -254,6 +289,8 @@ export function buildMixProject(
       effects.push(eqs[i]);
       if (l.low.length)
         automation.push({ id: newId('auto'), target: { kind: 'fx', effectId: eqs[i].id, param: 'low' }, points: sorted(l.low), enabled: true });
+      if (l.mid.length)
+        automation.push({ id: newId('auto'), target: { kind: 'fx', effectId: eqs[i].id, param: 'mid' }, points: sorted(l.mid), enabled: true });
     }
     if (needEcho) {
       effects.push(delays[i]);
@@ -271,7 +308,25 @@ export function buildMixProject(
   // Grilla de beats del mix (para el imán): el primer downbeat de la primera canción
   const a0 = songs[0]?.analysis;
   const first = plan.placements[0];
-  const bar = a0 ? (a0.beatLen * 4) / first.rate : 0;
-  const grid = a0 ? { bpm: plan.bpm, offset: Math.round((((first.position + a0.firstDownbeat / first.rate) % bar) + bar) % bar) } : base.grid;
+  const bar0 = a0 ? (a0.beatLen * 4) / first.rate : 0;
+  const grid = a0 ? { bpm: plan.bpm, offset: Math.round((((first.position + a0.firstDownbeat / first.rate) % bar0) + bar0) % bar0) } : base.grid;
   return { ...base, tracks, markers, grid };
+}
+
+/**
+ * Versión instrumental a partir de stems: suma todos menos la voz.
+ * Los stems pueden diferir en unas muestras de largo; se usa `length`.
+ */
+export function instrumentalFrom(stems: { nombre: string; channels: Float32Array[] }[], length: number): Float32Array[] {
+  const resto = stems.filter((s) => !/^voz|vocals?$/i.test(s.nombre));
+  const nch = Math.max(1, ...resto.map((s) => s.channels.length));
+  const out = Array.from({ length: nch }, () => new Float32Array(length));
+  for (const s of resto)
+    for (let c = 0; c < nch; c++) {
+      const src = s.channels[Math.min(c, s.channels.length - 1)];
+      const o = out[c];
+      const n = Math.min(length, src.length);
+      for (let i = 0; i < n; i++) o[i] += src[i];
+    }
+  return out;
 }

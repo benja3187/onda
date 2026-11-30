@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { Clip, Track, newClip, newTrack } from '../project/model';
 import { Source, addSource, getSource } from '../audio/sources';
 import { decodeFile } from '../audio/engine';
-import { interleave, wavFloatHeader } from '../project/backup';
 import * as st from '../station/client';
 
 /**
@@ -27,14 +26,6 @@ interface Props {
   say: (msg: string, ms?: number) => void;
   setBusy: (b: BusyInfo | null) => void;
   isIOS: boolean;
-}
-
-/** WAV de 32 bits flotante (sin pérdida) de un rango de un source, armado por partes. */
-function wavDe(src: Source, a: number, b: number): Blob {
-  const parts: BlobPart[] = [wavFloatHeader(b - a, src.sampleRate, 2) as BlobPart];
-  const ch = [src.channels[0], src.channels[1] ?? src.channels[0]];
-  for (let i = a; i < b; i += 1 << 16) parts.push(interleave(ch, i, Math.min(b, i + (1 << 16))) as BlobPart);
-  return new Blob(parts, { type: 'audio/wav' });
 }
 
 export function StationPanel({ sampleRate, cursor, clipSel, onAddTracks, say, setBusy, isIOS }: Props) {
@@ -132,7 +123,7 @@ export function StationPanel({ sampleRate, cursor, clipSel, onAddTracks, say, se
     const src = getSource(clip.sourceId);
     if (!src) return;
     const nombre = src.name.replace(/\.[^.]+$/, '');
-    const res = await correr(st.separar(wavDe(src, clip.srcStart, clip.srcEnd), modo, nombre), 'Enviando a la Estación…');
+    const res = await correr(st.separar(st.wavDe(src.channels, src.sampleRate, clip.srcStart, clip.srcEnd), modo, nombre), 'Enviando a la Estación…');
     if (!res) return;
     setBusy({ label: 'Trayendo los stems…' });
     try {

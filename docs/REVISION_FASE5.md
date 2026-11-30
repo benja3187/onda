@@ -59,5 +59,20 @@ Fecha: 30-11-2026.
 
 - Pruebas manuales en el iPhone (Fases 2–5): gestos, tono y tempo, video MOV, respaldo, OneDrive, memoria.
 - Conexión desde la app publicada a la Estación en Chrome (permiso de red local).
-- Ideas fuera del plan, si se necesitan: transición "sin voz" con stems en el automix, mover varios clips a la vez,
-  medidor LUFS en vivo, análisis más preciso en la Estación (librosa).
+- Ideas fuera del plan, si se necesitan: mover varios clips a la vez, medidor LUFS en vivo, análisis más preciso en la
+  Estación (librosa).
+
+## Después del plan: automix "Sin voz (stems)"
+
+- Estilo de transición nuevo. Antes de crear el mix, la Estación separa cada canción que sale en una transición "sin
+  voz" (modo 4 stems rápido, ~18 s por canción de 4 min) y la app suma batería, bajo y otros en una **versión
+  instrumental**. No se baja el stem de voz.
+- Un compás antes de la transición, el clip de la canción que sale **sigue con su instrumental en la misma muestra**
+  (fundido cruzado de ~5 ms) y luego sale como en el intercambio de graves. Nunca suenan dos voces a la vez.
+- El instrumental se ajusta de tempo igual que la canción, y queda guardado para regenerar sin volver a separar.
+- **Sin la Estación** (o en el iPhone): la transición se arma igual, bajando 12 dB los medios del EQ de la canción que
+  sale; la transición lo avisa.
+- Verificación: 3 tests unitarios nuevos (corte alineado, alternativa con EQ, suma de stems) y un e2e con la Estación
+  simulada (separa solo la canción que sale, en modo rápido, sin bajar la voz; clip instrumental contiguo).
+- [ ] Prueba manual: mix de 2–3 canciones reales con voz y la Estación abierta; escuchar que la voz de la que sale se
+  va un compás antes de la transición.

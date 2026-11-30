@@ -100,6 +100,8 @@ Si no suena, revisa el interruptor de silencio del iPhone.
   Ver `estacion/README.md`.
 - **Automix**: agrega canciones (o usa las del proyecto), ordénalas y toca **Crear mix**. Las transiciones caen en el
   beat y el tempo se ajusta. Cada transición se puede escuchar, cambiar de estilo y retocar a mano.
+  Con el estilo **Sin voz (stems)**, la Estación quita la voz de la canción que sale para que no se pisen dos voces
+  (sin la Estación, la voz se atenúa con EQ).
 
 ### Atajos en PC
 | Tecla | Acción |

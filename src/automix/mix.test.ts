@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Analysis } from './analysis';
-import { DEFAULT_OPTIONS, Song, autoOrder, buildMixProject, planMix, tempoRate } from './mix';
+import { DEFAULT_OPTIONS, Song, autoOrder, buildMixProject, instrumentalFrom, planMix, tempoRate } from './mix';
 import { emptyProject } from '../project/model';
 import { valueAt } from '../project/automation';
 
@@ -151,5 +151,53 @@ describe('buildMixProject', () => {
     expect(d.params.time).toBe(500);
     const clipA = p.tracks[0].clips[0];
     expect(clipA.position + (clipA.srcEnd - clipA.srcStart)).toBe(plan.transitions[0].start);
+  });
+
+  it('sin voz: A pasa a su instrumental un compás antes, en el mismo punto de la canción', () => {
+    const withInst = songs.slice(0, 2).map((x) => ({ ...x, instrumental: `inst-${x.id}` }));
+    const plan = planMix(withInst, { ...DEFAULT_OPTIONS, style: 'novoz' });
+    expect(plan.transitions[0].style).toBe('novoz');
+    expect(plan.transitions[0].notes).toEqual([]);
+    const p = buildMixProject(emptyProject('mix', SR), withInst, plan, src);
+    const t = plan.transitions[0];
+    const bar = 4 * 500;
+    const [voz, inst] = p.tracks[0].clips;
+    expect(voz.sourceId).toBe('src-a');
+    expect(inst.sourceId).toBe('src-inst-a');
+    // Corte un compás antes de la transición; el instrumental sigue desde la misma muestra
+    expect(voz.position + voz.srcEnd).toBe(t.start - bar);
+    expect(inst.position).toBe(t.start - bar);
+    expect(inst.srcStart).toBe(voz.srcEnd);
+    expect(inst.position + inst.srcEnd - inst.srcStart).toBe(t.end);
+    // Fundido cruzado corto entre ambas versiones
+    expect(voz.fadeOut).toBe(inst.fadeIn);
+    expect(voz.fadeOut).toBeGreaterThan(0);
+    // Volumen: A sale y B entra como en el intercambio de graves; no se tocan los medios
+    const va = p.tracks[0].automation!.find((l) => l.target.kind === 'volume')!.points;
+    expect(valueAt(va, t.end, 0)).toBe(-60);
+    expect(p.tracks[0].automation!.some((l) => l.target.kind === 'fx' && l.target.param === 'mid')).toBe(false);
+    // B (la última) no se divide
+    expect(p.tracks[1].clips).toHaveLength(1);
+  });
+
+  it('sin voz sin stems: la voz de A se atenúa con los medios del EQ y se avisa', () => {
+    const plan = planMix(songs.slice(0, 2), { ...DEFAULT_OPTIONS, style: 'novoz' });
+    expect(plan.transitions[0].notes.join()).toMatch(/Sin stems/);
+    const p = buildMixProject(emptyProject('mix', SR), songs, plan, src);
+    const t = plan.transitions[0];
+    expect(p.tracks[0].clips).toHaveLength(1);
+    const mid = p.tracks[0].automation!.find((l) => l.target.kind === 'fx' && l.target.param === 'mid')!.points;
+    expect(valueAt(mid, t.start - 3000, 0)).toBe(0);
+    expect(valueAt(mid, t.start + 10, 0)).toBe(-12);
+  });
+});
+
+describe('instrumentalFrom', () => {
+  it('suma todos los stems menos la voz, con el largo pedido', () => {
+    const st = (nombre: string, v: number, n = 5) => ({ nombre, channels: [new Float32Array(n).fill(v), new Float32Array(n).fill(v * 2)] });
+    const out = instrumentalFrom([st('Voz', 9), st('Batería', 0.1), st('Bajo', 0.2, 3), st('Otros', 0.3)], 4);
+    expect(out).toHaveLength(2);
+    expect(Array.from(out[0]).map((x) => +x.toFixed(3))).toEqual([0.6, 0.6, 0.6, 0.4]);
+    expect(out[1][0]).toBeCloseTo(1.2);
   });
 });
