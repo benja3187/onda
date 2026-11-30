@@ -8,7 +8,7 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 Responde y comenta el código en **español**.
 
 **Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fase 2 en curso, en 3 bloques (ver `docs/REVISION_FASE2.md`):
-A (multipista + mezclador) ✅ · B (efectos + automatización) · C (SFX, video, marcadores, .onda.zip).
+A (multipista + mezclador) ✅ · B (efectos + automatización) ✅ · C (SFX, video, marcadores, .onda.zip).
 Tono: Signalsmith Stretch (MIT) en tiempo real; tempo como acción sobre el clip (cambia su largo).
 
 ## Arquitectura
@@ -20,11 +20,17 @@ onda/
 │  │  ├─ model.ts       Project/Track/Clip/Effect/Marker, migración v1 → v2
 │  │  ├─ ops.ts         Editar: rangos por pista, mover/recortar/dividir clips, imán, re-muestreo
 │  │  ├─ schedule.ts    Qué clips suenan desde el cursor y cómo se programan sus fades
+│  │  ├─ effects.ts     Catálogo de efectos (parámetros, presets) + DSP puro (distorsión, reverb, puerta)
+│  │  ├─ automation.ts  Curvas de automatización: valores, eventos, edición de puntos
 │  │  └─ render.ts      Render de un rango de pista (para "Procesar")
 │  ├─ audio/
 │  │  ├─ timeline.ts    Formato v1 (segmentos): solo para migrar; `newId`
 │  │  ├─ sources.ts     Audios originales (una copia, dentro de su AudioBuffer) y caché de picos
-│  │  ├─ graph.ts       Grafo de Web Audio: MISMA función para escuchar y exportar (renderMix)
+│  │  ├─ graph.ts       Grafo de Web Audio: MISMA función para escuchar y exportar (renderMix);
+│  │  │                 efectos, automatización y compensación de latencia
+│  │  ├─ effects.ts     Efectos como nodos (y worklets: puerta en worklets/, tono con Signalsmith)
+│  │  ├─ signalsmith.ts Carga Signalsmith SIN empaquetar (si Vite lo minifica, su worklet se rompe)
+│  │  ├─ stretch.ts     Tempo sin cambiar el tono (render sin conexión)
 │  │  ├─ engine.ts      Reproducción, mezcla en vivo, medidores, decodificar y re-muestrear
 │  │  ├─ process.ts     Procesos sobre muestras (fades, ganancia, normalizar…); nunca mutan la entrada
 │  │  ├─ encode.ts      Exportar WAV 16-bit y MP3 (lamejs)
@@ -34,7 +40,7 @@ onda/
 │  ├─ state/
 │  │  ├─ history.ts     Reducer del editor + deshacer/rehacer del proyecto (preview/commit, límite de memoria)
 │  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval), audio en trozos de 4 MB, re-muestreo al abrir
-│  ├─ components/      Timeline (multipista, gestos), Mixer, ClipSheet
+│  ├─ components/      Timeline (multipista, gestos, automatización), Mixer, ClipSheet, EffectsPanel
 │  └─ App.tsx          UI y acciones de edición
 ├─ tests/e2e/          Prueba de humo con Playwright
 ├─ docs/               Revisiones de cada fase
@@ -59,7 +65,7 @@ onda/
       invertir, exportar WAV/MP3, autoguardado, PWA instalable y offline.
 - [x] **Fase 1R — Revisión**: compartir en iPhone, re-muestreo, limpieza de huérfanos, errores de espacio, Web Worker,
       caché de picos, mensajes de formato, ESLint/Prettier, e2e. Pendiente: prueba manual en iPhone.
-- [ ] **Fase 2 — Edición pro** (Bloque A ✅: multipista, clips, mezclador, motor único): multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
+- [ ] **Fase 2 — Edición pro** (Bloque A ✅ multipista y mezclador; Bloque B ✅ efectos y automatización): multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
       efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
       automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
       video de referencia sincronizado, marcadores, exportar/importar proyecto como .zip.

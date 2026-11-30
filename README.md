@@ -51,7 +51,12 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - Editar y Procesar actúan sobre la pista elegida; sin selección, los procesos se aplican a toda la pista.
 - **Pegar** inserta en el cursor de la pista elegida, o reemplaza la selección si hay una.
 - **+ Pista** agrega audios como pistas nuevas en el cursor. **Mezclador**: volumen, paneo, mute, solo y limitador.
-- **Exportar** guarda la mezcla de todas las pistas.
+- **Efectos** (pista elegida): EQ, compresor, reverb, delay, filtros, distorsión, puerta de ruido y tono, con presets.
+  ⏻ omite un efecto; ↑ ↓ cambian el orden.
+- **Automatización**: 〽 en una pista (o junto a un parámetro de efecto). Toca para agregar puntos, arrástralos para
+  moverlos y mantén presionado uno para borrarlo.
+- **Tempo** (panel del clip): cambia la velocidad sin cambiar el tono.
+- **Exportar** guarda la mezcla de todas las pistas (con la cola de reverb/delay al final).
 - **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
   "Guardar en Archivos".
 

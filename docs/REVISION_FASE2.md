@@ -1,6 +1,71 @@
 # Revisión de la Fase 2 — Edición pro
 
 La fase se entrega en 3 bloques. Cada bloque se publica y se prueba en el iPhone antes de seguir.
+El más reciente va primero.
+
+## Bloque B — Efectos y automatización (2.4, 2.5) ✅ publicado
+
+Fecha: 30-11-2026.
+
+### Qué incluye
+
+- **Efectos por pista**, en orden, con presets, omitir (⏻), subir/bajar y quitar:
+  - EQ de 3 y 5 bandas, filtros pasa bajos y pasa altos, compresor (compensa la ganancia automática del nodo), reverb,
+    delay y distorsión. Todos con nodos nativos de Web Audio.
+  - La reverb usa impulsos generados con una semilla fija, así que suena igual al escuchar y al exportar.
+  - El delay tiene repeticiones con filtro de tono.
+  - La distorsión es tanh con sobremuestreo 4x.
+  - **Puerta de ruido**: AudioWorklet propio. Su lógica (`GateDSP`) es pura y tiene tests.
+  - **Tono (pitch)** en tiempo real con **Signalsmith Stretch** (MIT, WASM), con opción de conservar el timbre.
+- **Compensación de latencia**: el tono agrega ~120 ms. Las demás pistas se retrasan lo mismo, el cabezal también, y al
+  exportar se descuenta. Lo comprueba un e2e: un tono a +12 st empieza a sonar en < 80 ms y dura lo mismo.
+- **Cola al exportar**: con reverb o delay, la exportación hasta el final deja sonar hasta 4 s extra y corta el silencio
+  que sobre.
+- **Tempo del clip sin cambiar el tono** (panel del clip, 50–200 %). Crea un audio nuevo (no destructivo) y el clip
+  cambia de largo. Se hace como acción y no como efecto en vivo porque cambia la duración, como se propuso en el plan.
+- **Automatización** de volumen, paneo y de los parámetros marcados como automatizables (frecuencias, ganancias,
+  mezcla, tiempo de delay…):
+  - En la pista: botón 〽 o 〽 junto a un parámetro del efecto.
+  - Tocar agrega un punto, arrastrar lo mueve y mantener presionado lo borra.
+  - Las frecuencias van en escala logarítmica.
+  - Se puede desactivar o borrar la curva.
+  - Un parámetro automatizado queda bloqueado en su deslizador ("Autom.").
+- **Cambios en vivo**: mover deslizadores de efectos suena al instante. Agregar, quitar, omitir o reordenar efectos, o
+  editar la automatización, rearma el grafo **sin detener** la reproducción.
+
+### Corregido durante la revisión
+
+- **Tono y tempo se colgaban.** Signalsmith arma su worklet con `toString()` de sus propias funciones, y Vite, al
+  minificar la librería, rompía ese código: el worklet nunca respondía. Ahora se carga el archivo original de la
+  librería como recurso aparte (`src/audio/signalsmith.ts`). Lo detectaron los e2e de tono y tempo.
+
+### Verificación automática
+
+| Chequeo | Resultado |
+|---|---|
+| `npm run lint`, `npm test`, `npm run build` | ✅ 89 tests unitarios |
+| `npm run e2e` | ✅ 10 escenarios. Los de efectos **miden el sonido exportado**: el pasa bajos a 500 Hz apaga un tono de 5 kHz, omitirlo lo devuelve, la reverb deja cola, la puerta silencia −54 dB, +12 st dobla la frecuencia (440 → ~880 Hz), tempo 200 % dura la mitad y conserva 440 Hz, y la curva de volumen sube de silencio a pleno |
+| Rendimiento, 10 min de audio | ✅ importar 142 ms · fade 136 ms · MP3 196 ms · zoom 0 ms |
+
+### Pruebas manuales (Benja)
+
+**iPhone (prioridad: tono, tempo y CPU)**
+- [ ] Agregar **Tono (pitch)** a una voz y reproducir: ¿suena bien? ¿El iPhone se calienta o se corta el sonido?
+- [ ] Exportar con tono: el audio exportado queda en sincronía con las otras pistas.
+- [ ] **Tempo** de un clip a 80 % y a 125 %: tarda unos segundos y el tono no cambia.
+- [ ] Reverb "Catedral" en una voz: al exportar se oye la cola al final.
+- [ ] Automatización: 〽 en una pista, dibujar una subida de volumen con el dedo, mover un punto y borrar otro
+      manteniendo presionado.
+- [ ] Mover un deslizador de efecto mientras suena (cambia al instante) y agregar otro efecto mientras suena (no se corta).
+- [ ] 3 pistas con 2–3 efectos cada una: ¿la reproducción va fluida?
+
+### Limitaciones conocidas
+
+- La automatización no se corre al cortar o pegar en la pista; queda en su lugar en el tiempo.
+- En una pista con efecto de tono, la automatización de volumen y paneo (que va después del efecto) se adelanta ~120 ms
+  respecto del audio. Los parámetros de efectos antes del tono sí van alineados.
+- La curva de volumen interpola en ganancia lineal entre puntos, no en dB: se nota poco con puntos cercanos.
+- La compensación de la ganancia automática del compresor es exacta con rodilla 0 y aproximada con rodilla > 0.
 
 ## Bloque A — Base multipista (2.1, 2.2, 2.3) ✅ publicado
 
