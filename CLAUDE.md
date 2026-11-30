@@ -7,7 +7,8 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 
 Responde y comenta el código en **español**.
 
-**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Lo primero es la *Fase 1R — Revisión de la fase 1*.
+**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. La *Fase 1R* está hecha (ver `docs/REVISION_FASE1.md`;
+falta la prueba manual en el iPhone). Lo siguiente es la *Fase 2*.
 
 ## Arquitectura
 
@@ -19,12 +20,17 @@ onda/
 │  │  ├─ sources.ts     Audios originales en memoria, render de segmentos y picos para la onda
 │  │  ├─ engine.ts      Reproducción con Web Audio API (agenda un nodo por segmento) + decodificar archivos
 │  │  ├─ process.ts     Procesos sobre muestras (fades, ganancia, normalizar…); nunca mutan la entrada
-│  │  └─ encode.ts      Exportar WAV 16-bit y MP3 (lamejs)
+│  │  ├─ encode.ts      Exportar WAV 16-bit y MP3 (lamejs)
+│  │  ├─ worker.ts      Web Worker: exportar y procesos pesados fuera del hilo de la UI
+│  │  ├─ jobs.ts        Cliente del worker (progreso, cancelar, transferir sin copia)
+│  │  └─ formats.ts     Mensajes claros cuando un formato no se puede leer
 │  ├─ state/
 │  │  ├─ history.ts     Reducer del editor + deshacer/rehacer (guarda listas de segmentos)
-│  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval)
+│  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval), audio en trozos de 4 MB, re-muestreo al abrir
 │  ├─ components/Waveform.tsx   Canvas de la onda + capa de cursor/cabezal
 │  └─ App.tsx          UI y acciones de edición
+├─ tests/e2e/          Prueba de humo con Playwright
+├─ docs/               Revisiones de cada fase
 ├─ estacion/            (Fase 3) Estación PC en Python: yt-dlp + separación de stems con CUDA
 └─ .github/workflows/deploy.yml  Publica en GitHub Pages en cada push a main
 ```
@@ -43,6 +49,8 @@ onda/
 - [x] **Fase 1 — Base**: importar audio/video, onda con zoom, seleccionar, cortar, copiar, pegar, eliminar,
       recortar, dividir, duplicar, unir archivos, deshacer/rehacer, fades, normalizar, ganancia, silenciar,
       invertir, exportar WAV/MP3, autoguardado, PWA instalable y offline.
+- [x] **Fase 1R — Revisión**: compartir en iPhone, re-muestreo, limpieza de huérfanos, errores de espacio, Web Worker,
+      caché de picos, mensajes de formato, ESLint/Prettier, e2e. Pendiente: prueba manual en iPhone.
 - [ ] **Fase 2 — Edición pro**: multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
       efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
       automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
@@ -59,7 +67,9 @@ onda/
 
 ## Comandos
 - `npm run dev` — servidor local (también accesible desde el celular en la misma red, ver la URL "Network").
-- `npm test` — tests de la línea de tiempo.
+- `npm test` — tests unitarios (Vitest).
+- `npm run lint` — ESLint. `npm run format` — Prettier sobre `src/`.
+- `npm run e2e` — prueba de humo con Playwright (compila y sirve la app en el puerto 4173).
 - `npm run build` — build de producción (incluye chequeo de tipos).
 
 ## Notas iPhone

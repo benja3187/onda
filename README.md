@@ -16,6 +16,9 @@ guarda todo en el dispositivo y no cuesta nada.
 5. Para seguir desarrollando con Claude Code, ejecuta `claude` en esa misma carpeta.
    El archivo `CLAUDE.md` le da todo el contexto del proyecto y las fases siguientes.
 
+> Antes del primer commit propio, configura tu nombre y correo de GitHub en el proyecto:
+> `git config user.name "Tu nombre"` y `git config user.email "tu-correo-de-github"`.
+
 ## 2. Publicarlo gratis (para usarlo en el iPhone)
 
 1. Crea un repositorio en GitHub llamado **onda**. Con cuenta gratis, Pages exige que sea **público**
@@ -23,10 +26,6 @@ guarda todo en el dispositivo y no cuesta nada.
    que como estudiante obtienes gratis con el GitHub Student Developer Pack.
 2. En la carpeta del proyecto:
    ```
-   git init
-   git add .
-   git commit -m "Onda fase 1"
-   git branch -M main
    git remote add origin https://github.com/<tu-usuario>/onda.git
    git push -u origin main
    ```
@@ -49,7 +48,8 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - Sin selección, los procesos (fade, normalizar…) se aplican a todo.
 - **Pegar** inserta en el cursor, o reemplaza la selección si hay una.
 - **+ Unir** agrega otros audios al final.
-- **Exportar**: en iPhone se abre el menú Compartir → "Guardar en Archivos".
+- **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
+  "Guardar en Archivos".
 
 ### Atajos en PC
 | Tecla | Acción |
