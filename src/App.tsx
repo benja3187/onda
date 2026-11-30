@@ -14,6 +14,7 @@ import {
 import { addSource, fullSegment, pruneSources, renderSegments } from './audio/sources';
 import * as fx from './audio/process';
 import { CancelledError, encodeInWorker, fxInWorker } from './audio/jobs';
+import { decodeErrorMessage } from './audio/formats';
 import { initialState, reducer } from './state/history';
 import { clearAll, loadProject, requestPersistence, saveErrorMessage, saveProject } from './state/persist';
 
@@ -93,6 +94,36 @@ export default function App() {
     setViewStart(clampView(anchor - ax * next, next));
   };
 
+  // ---------- Desbloquear audio en iPhone ----------
+  // iOS solo deja arrancar Web Audio dentro de un toque: lo intentamos en el primer
+  // toque/tecla de cualquier parte de la app, no solo al apretar "Reproducir".
+  useEffect(() => {
+    const evs = ['pointerdown', 'touchend', 'keydown'] as const;
+    const onFirst = () => {
+      engine.unlock().then(
+        () => {
+          if (engine.ctx.state === 'running') evs.forEach((ev) => window.removeEventListener(ev, onFirst, true));
+        },
+        () => {},
+      );
+    };
+    evs.forEach((ev) => window.addEventListener(ev, onFirst, true));
+    return () => evs.forEach((ev) => window.removeEventListener(ev, onFirst, true));
+  }, []);
+
+  // Aviso único en iPhone sobre el interruptor de silencio
+  const [muteTip, setMuteTip] = useState(false);
+  useEffect(() => {
+    if (!isIOS || !hasAudio) return;
+    try {
+      if (localStorage.getItem('onda.muteTip')) return;
+      localStorage.setItem('onda.muteTip', '1');
+    } catch {
+      /* almacenamiento bloqueado: igual mostramos el aviso */
+    }
+    setMuteTip(true);
+  }, [hasAudio]);
+
   // ---------- Carga inicial ----------
   useEffect(() => {
     requestPersistence();
@@ -152,26 +183,35 @@ export default function App() {
     setBusy({ label: 'Importando…' });
     try {
       let segs = mode === 'replace' ? [] : st.segments;
-      for (const f of files) {
-        const ch = await decodeFile(f);
-        const src = addSource(f.name, sr, ch);
-        segs = [...segs, fullSegment(src)];
-        if (mode === 'replace' && segs.length === 1) setName(f.name.replace(/\.[^.]+$/, ''));
+      const errors: string[] = [];
+      // Si un archivo falla, se importan los demás y se explica cuál falló y por qué.
+      for (const [i, f] of files.entries()) {
+        if (files.length > 1) setBusy({ label: `Importando ${i + 1} de ${files.length}…` });
+        try {
+          const ch = await decodeFile(f);
+          const src = addSource(f.name, sr, ch);
+          segs = [...segs, fullSegment(src)];
+          if (mode === 'replace' && segs.length === 1) setName(f.name.replace(/\.[^.]+$/, ''));
+        } catch (e) {
+          console.error(e);
+          errors.push(decodeErrorMessage(f.name, f.type, isIOS));
+        }
       }
-      dispatch({
-        type: 'edit',
-        label: mode === 'replace' ? 'Importar' : 'Agregar al final',
-        segments: segs,
-        cursor: 0,
-        sel: null,
-      });
-      const len = totalLength(segs);
-      setViewStart(0);
-      setSpp(Math.max(1, len / width));
-      say(mode === 'replace' ? 'Audio importado' : 'Audio agregado al final');
-    } catch (e) {
-      console.error(e);
-      say('No pude leer ese archivo. Prueba con MP3, WAV, M4A o MP4.');
+      const added = files.length - errors.length;
+      if (added > 0) {
+        dispatch({
+          type: 'edit',
+          label: mode === 'replace' ? 'Importar' : 'Agregar al final',
+          segments: segs,
+          cursor: 0,
+          sel: null,
+        });
+        const len = totalLength(segs);
+        setViewStart(0);
+        setSpp(Math.max(1, len / width));
+      }
+      if (errors.length) say(errors.join('\n'), 6000);
+      else say(mode === 'replace' ? 'Audio importado' : 'Audio agregado al final');
     } finally {
       setBusy(null);
     }
@@ -498,6 +538,18 @@ export default function App() {
         {st.lastAction ? `Última acción: ${st.lastAction}` : 'Todo se guarda en este dispositivo.'}
       </footer>
 
+      {muteTip && (
+        <div className="backdrop" onClick={() => setMuteTip(false)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Aviso de sonido">
+            <h4>¿No se escucha?</h4>
+            <p className="muted">
+              En el iPhone, el interruptor de silencio (al costado) puede apagar el sonido de Onda. Si no suena, revísalo y
+              sube el volumen.
+            </p>
+            <button className="tool primary" onClick={() => setMuteTip(false)}>Entendido</button>
+          </div>
+        </div>
+      )}
       {ready && (
         <div className="backdrop" onClick={() => setReady(null)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="Archivo listo">

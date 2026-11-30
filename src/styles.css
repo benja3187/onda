@@ -101,3 +101,4 @@ footer { text-align: center; }
 .busy progress { width: 100%; accent-color: var(--accent); }
 .backdrop.center { align-items: center; }
 .backdrop .busy { position: static; transform: none; }
+.toast { white-space: pre-line; max-width: min(90vw, 460px); text-align: center; border-radius: 14px; }
