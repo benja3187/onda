@@ -7,27 +7,34 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 
 Responde y comenta el código en **español**.
 
-**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. La *Fase 1R* está hecha (ver `docs/REVISION_FASE1.md`;
-falta la prueba manual en el iPhone). Lo siguiente es la *Fase 2*.
+**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fase 2 en curso, en 3 bloques (ver `docs/REVISION_FASE2.md`):
+A (multipista + mezclador) ✅ · B (efectos + automatización) · C (SFX, video, marcadores, .onda.zip).
+Tono: Signalsmith Stretch (MIT) en tiempo real; tempo como acción sobre el clip (cambia su largo).
 
 ## Arquitectura
 
 ```
 onda/
 ├─ src/                 App PWA (React + Vite + TypeScript)
+│  ├─ project/          Proyecto v2 (multipista) — TODO puro y con tests
+│  │  ├─ model.ts       Project/Track/Clip/Effect/Marker, migración v1 → v2
+│  │  ├─ ops.ts         Editar: rangos por pista, mover/recortar/dividir clips, imán, re-muestreo
+│  │  ├─ schedule.ts    Qué clips suenan desde el cursor y cómo se programan sus fades
+│  │  └─ render.ts      Render de un rango de pista (para "Procesar")
 │  ├─ audio/
-│  │  ├─ timeline.ts    Modelo NO destructivo: lista de segmentos (funciones puras, con tests)
-│  │  ├─ sources.ts     Audios originales en memoria, render de segmentos y picos para la onda
-│  │  ├─ engine.ts      Reproducción con Web Audio API (agenda un nodo por segmento) + decodificar archivos
+│  │  ├─ timeline.ts    Formato v1 (segmentos): solo para migrar; `newId`
+│  │  ├─ sources.ts     Audios originales (una copia, dentro de su AudioBuffer) y caché de picos
+│  │  ├─ graph.ts       Grafo de Web Audio: MISMA función para escuchar y exportar (renderMix)
+│  │  ├─ engine.ts      Reproducción, mezcla en vivo, medidores, decodificar y re-muestrear
 │  │  ├─ process.ts     Procesos sobre muestras (fades, ganancia, normalizar…); nunca mutan la entrada
 │  │  ├─ encode.ts      Exportar WAV 16-bit y MP3 (lamejs)
 │  │  ├─ worker.ts      Web Worker: exportar y procesos pesados fuera del hilo de la UI
 │  │  ├─ jobs.ts        Cliente del worker (progreso, cancelar, transferir sin copia)
 │  │  └─ formats.ts     Mensajes claros cuando un formato no se puede leer
 │  ├─ state/
-│  │  ├─ history.ts     Reducer del editor + deshacer/rehacer (guarda listas de segmentos)
+│  │  ├─ history.ts     Reducer del editor + deshacer/rehacer del proyecto (preview/commit, límite de memoria)
 │  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval), audio en trozos de 4 MB, re-muestreo al abrir
-│  ├─ components/Waveform.tsx   Canvas de la onda + capa de cursor/cabezal
+│  ├─ components/      Timeline (multipista, gestos), Mixer, ClipSheet
 │  └─ App.tsx          UI y acciones de edición
 ├─ tests/e2e/          Prueba de humo con Playwright
 ├─ docs/               Revisiones de cada fase
@@ -36,8 +43,9 @@ onda/
 ```
 
 ### Reglas de diseño (respétalas)
-1. **No destructivo.** Un `Source` nunca se modifica. Editar = cambiar la lista de `Segment`.
+1. **No destructivo.** Un `Source` nunca se modifica. Editar = crear un `Project` nuevo (inmutable).
    Procesar una selección = renderizarla, aplicar el proceso, crear un `Source` nuevo y reemplazar el rango.
+   Cambios continuos (arrastrar, deslizadores) = `preview` y al soltar `commit` (un paso de deshacer).
 2. **Posiciones en muestras**, no segundos. Todos los sources se decodifican a la frecuencia del `AudioContext`.
 3. **Funciones puras** en `timeline.ts` y `process.ts`; cualquier operación nueva lleva test en Vitest.
 4. **Pensado para iPhone primero**: botones grandes, `pointer events`, sin hover obligatorio,
@@ -51,7 +59,7 @@ onda/
       invertir, exportar WAV/MP3, autoguardado, PWA instalable y offline.
 - [x] **Fase 1R — Revisión**: compartir en iPhone, re-muestreo, limpieza de huérfanos, errores de espacio, Web Worker,
       caché de picos, mensajes de formato, ESLint/Prettier, e2e. Pendiente: prueba manual en iPhone.
-- [ ] **Fase 2 — Edición pro**: multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
+- [ ] **Fase 2 — Edición pro** (Bloque A ✅: multipista, clips, mezclador, motor único): multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
       efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
       automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
       video de referencia sincronizado, marcadores, exportar/importar proyecto como .zip.

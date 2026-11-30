@@ -44,10 +44,14 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 
 ## Cómo se usa
 
-- **Tocar** la onda: mueve el cursor. **Arrastrar**: selecciona.
-- Sin selección, los procesos (fade, normalizar…) se aplican a todo.
-- **Pegar** inserta en el cursor, o reemplaza la selección si hay una.
-- **+ Unir** agrega otros audios al final.
+- **Tocar** una pista: mueve el cursor. **Arrastrar** en una pista: selecciona un rango de esa pista.
+- **Mantener presionado un clip**: lo selecciona (abre su panel: ganancia, fades, dividir, duplicar, eliminar).
+  Con el clip elegido: **arrastrarlo** lo mueve (también a otra pista) y **arrastrar sus bordes** lo recorta.
+- **Arrastrar la regla de tiempo** (arriba): desplaza. **Pellizcar**: zoom. 🧲 activa el imán.
+- Editar y Procesar actúan sobre la pista elegida; sin selección, los procesos se aplican a toda la pista.
+- **Pegar** inserta en el cursor de la pista elegida, o reemplaza la selección si hay una.
+- **+ Pista** agrega audios como pistas nuevas en el cursor. **Mezclador**: volumen, paneo, mute, solo y limitador.
+- **Exportar** guarda la mezcla de todas las pistas.
 - **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
   "Guardar en Archivos".
 
@@ -58,7 +62,9 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 | Ctrl+X / C / V | Cortar / copiar / pegar |
 | Supr | Eliminar selección |
 | Ctrl+D | Duplicar selección |
-| S | Dividir en el cursor |
+| S | Dividir en el cursor (o el clip elegido) |
 | Ctrl+Z / Ctrl+Y | Deshacer / rehacer |
 | Ctrl+A | Seleccionar todo |
 | Ctrl + rueda | Zoom |
+| Shift + rueda | Desplazar |
+| Esc | Quitar selección |
