@@ -217,6 +217,17 @@ export function matchingPreset(e: Effect): string | null {
 
 /* ---------- DSP puro (para tests y para los nodos) ---------- */
 
+/**
+ * El DynamicsCompressorNode de Web Audio SUBE el volumen automáticamente
+ * ("makeup gain" = (1 / ganancia a 0 dBFS)^0,6, según la especificación).
+ * Devuelve ese factor para poder compensarlo (aprox. de rodilla dura).
+ */
+export function compressorAutoMakeup(thresholdDb: number, ratio: number): number {
+  const outDbAtFull = thresholdDb + (0 - thresholdDb) / Math.max(1, ratio);
+  const fullRangeGain = Math.pow(10, outDbAtFull / 20);
+  return Math.pow(1 / fullRangeGain, 0.6);
+}
+
 /** Curva de distorsión suave (tanh) para un WaveShaperNode. drive 0..100. */
 export function distortionCurve(drive: number, n = 2048): Float32Array<ArrayBuffer> {
   const k = 1 + (drive / 100) * 49; // 1..50

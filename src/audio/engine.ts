@@ -15,6 +15,8 @@ class AudioEngine {
   private endPos = 0;
   private endTimer: number | null = null;
   private peakBuf = new Float32Array(1024);
+  /** Para descartar un `play` viejo si llega otro mientras se arma el grafo (es asíncrono). */
+  private token = 0;
   playing = false;
   onEnded: (() => void) | null = null;
 
@@ -55,17 +57,31 @@ class AudioEngine {
   async play(project: Project, from: number, to?: number) {
     await this.unlock();
     this.stop(false);
+    const token = ++this.token;
     const sr = this.sampleRate;
     const end = Math.min(to ?? Infinity, projectLength(project));
     if (end <= from) return;
-    const when0 = this.ctx.currentTime + 0.05;
-    this.graph = buildGraph(this.ctx, project, from, end, when0, this.getBuffer, { meters: true });
-    this.startedAt = when0;
+    // Margen para armar el grafo (los efectos con worklet tardan un poco la primera vez)
+    const when0 = this.ctx.currentTime + 0.08;
+    const graph = await buildGraph(this.ctx, project, from, end, when0, this.getBuffer, { meters: true });
+    if (token !== this.token) {
+      graph.dispose();
+      return;
+    }
+    this.graph = graph;
+    // Lo que se oye va retrasado la latencia del grafo (efecto de tono): el cabezal también.
+    this.startedAt = when0 + graph.latency;
     this.startPos = from;
     this.endPos = end;
     this.playing = true;
-    const ms = ((end - from) / sr) * 1000 + 120;
+    const ms = (this.startedAt - this.ctx.currentTime) * 1000 + ((end - from) / sr) * 1000 + 120;
     this.endTimer = window.setTimeout(() => this.stop(true), ms);
+  }
+
+  /** Vuelve a armar el grafo sin cortar (efectos o automatización cambiaron mientras suena). */
+  async restart(project: Project, to?: number) {
+    if (!this.playing) return;
+    await this.play(project, Math.round(this.position()), to);
   }
 
   /** Cambios de mezcla en vivo (volumen, paneo, mute/solo, maestro). */
@@ -82,6 +98,7 @@ class AudioEngine {
   }
 
   stop(notify = true) {
+    this.token++;
     if (this.endTimer) window.clearTimeout(this.endTimer);
     this.endTimer = null;
     this.graph?.dispose();

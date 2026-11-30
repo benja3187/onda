@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Clip, newTrack } from './model';
-import { renderTrackRange } from './render';
+import { renderTrackRange, trimmedLength } from './render';
 
 const ones = (n: number) => [new Float32Array(n).fill(1), new Float32Array(n).fill(1)];
 const clip = (position: number, len: number, extra: Partial<Clip> = {}): Clip => ({
@@ -40,5 +40,14 @@ describe('renderTrackRange (copia directa)', () => {
   it('clip simple después de uno con fade se copia igual', () => {
     const out = renderTrackRange(newTrack('t', [clip(0, 2, { fadeIn: 2 }), clip(2, 2)]), 0, 4, get);
     expect(Array.from(out[0])).toEqual([0, 0.5, 1, 1]);
+  });
+});
+
+describe('trimmedLength', () => {
+  it('corta el silencio de la cola pero no antes del final del proyecto', () => {
+    const a = new Float32Array([1, 1, 0.5, 0.001, 0, 0]);
+    expect(trimmedLength([a, a], 2)).toBe(4);
+    expect(trimmedLength([a, a], 2, -40)).toBe(3);
+    expect(trimmedLength([new Float32Array(6), new Float32Array(6)], 2)).toBe(2);
   });
 });

@@ -47,3 +47,15 @@ export function renderTrackRange(
   }
   return out;
 }
+
+/**
+ * Largo útil de una mezcla con cola (reverb/delay): corta el silencio del final,
+ * pero nunca antes de `minLen` (el final real del proyecto).
+ */
+export function trimmedLength(ch: Float32Array[], minLen: number, thresholdDb = -80): number {
+  const thr = Math.pow(10, thresholdDb / 20);
+  for (let i = ch[0].length - 1; i >= minLen; i--) {
+    for (const c of ch) if (Math.abs(c[i]) > thr) return i + 1;
+  }
+  return Math.min(minLen, ch[0].length);
+}
