@@ -1,7 +1,87 @@
 # Revisión de la Fase 2 — Edición pro
 
+**Estado: completa en el PC (3 bloques publicados). Falta la prueba manual en el iPhone, con el criterio de aceptación
+de abajo.**
+
+## Checklist estándar de cierre
+
+| Chequeo | Resultado |
+|---|---|
+| `npm ci && npm run lint && npm test && npm run build` | ✅ sin errores ni advertencias; **105 tests unitarios** |
+| Prueba de humo `npm run e2e` (Chromium, 390 px) | ✅ **15 escenarios** sin errores en consola: edición, multipista, mezcla, efectos, tono, tempo, automatización, SFX, marcadores, video, respaldo, migración v1, re-muestreo y audio largo |
+| Revisión de código (reglas de `CLAUDE.md`) | ✅ el proyecto es inmutable (no destructivo); los sources nunca se modifican; todo lo puro (`src/project/*`) tiene tests; posiciones en muestras |
+| Rendimiento, 10 min de audio | ✅/⚠️ tarea más larga 140–220 ms según la corrida (importar y procesar); exportar MP3 < 200 ms; zoom 0 ms. Está en el límite del objetivo de 200 ms |
+| Memoria | ✅ una sola copia de cada audio; límite de memoria para deshacer; se borran del dispositivo los audios y videos que nadie usa (ni el proyecto, ni el historial, ni la biblioteca) |
+
+## Criterio de aceptación (Benja, en el iPhone)
+
+> Armar un audio de 30 s con música, voz y 3 SFX, con efectos y automatización, sincronizado con un video y exportado,
+> sin trabas. Un proyecto de la fase 1 abre sin perder nada.
+
+- [ ] 🎬 Empezar con un video grabado con el iPhone (MOV): su audio queda en una pista y el video arriba.
+- [ ] + Pista: música y voz.
+- [ ] 3 SFX en el cursor (generados o de la biblioteca); quedan en la pista "SFX".
+- [ ] Efectos: EQ "Voz clara" + Compresor "Voz" en la voz; Reverb en la música.
+- [ ] Automatización: bajar la música cuando habla la voz.
+- [ ] Reproducir: el video va sincronizado con el audio (también al tocar Inicio o mover el cursor).
+- [ ] Exportar MP3 → Guardar en Archivos → subirlo al editor de video: coincide con el video.
+- [ ] 📦 Guardar respaldo → abrirlo en el PC (📂 Abrir respaldo): todo igual.
+
+
 La fase se entrega en 3 bloques. Cada bloque se publica y se prueba en el iPhone antes de seguir.
 El más reciente va primero.
+
+## Bloque C — SFX, video, marcadores y respaldo (2.6, 2.7, 2.8) ✅ publicado
+
+Fecha: 30-11-2026.
+
+### Qué incluye
+
+- **Generador de SFX** (`src/project/sfx.ts`, JS puro y determinista): whoosh, riser, impacto, glitch, pop, swoosh y
+  beep de censura, con duración, tono, intensidad y "🎲 Variar" (otra semilla). "Al cursor" lo pone en una pista
+  **SFX** (la crea si no existe) y queda seleccionado para ajustarlo.
+- **Biblioteca de SFX** en el dispositivo:
+  - Importar archivos, guardar lo generado, buscar por nombre o etiqueta (sin importar tildes) y escuchar.
+  - Agregar al cursor y quitar.
+  - **No se borra con "Nuevo"**: es de todos los proyectos.
+  - Hay enlaces a Freesound y Pixabay para descargar sonidos a mano.
+- **Marcadores**: ◆ (o la tecla M) agrega uno en el cursor. ◀◆ / ◆▶ (o `[` `]`) saltan entre ellos. El panel permite
+  renombrar, saltar y quitar. Se dibujan en la línea de tiempo y el imán los usa.
+- **Video de referencia**:
+  - Su audio va a una pista nueva y el video se muestra arriba, silenciado.
+  - Queda sincronizado con play, pausa, saltos y cursor; se corrige si se desvía más de 80 ms.
+  - La línea de tiempo marca el **fin del video**.
+  - Se guarda como archivo en el dispositivo, sin decodificarlo, así no ocupa memoria.
+  - Un video sin sonido también sirve.
+- **Respaldo `.onda.zip`** (fflate, por partes): proyecto, audios como WAV de 32 bits flotante (sin pérdida) y el video.
+  - En el iPhone se guarda con el menú Compartir.
+  - Al abrirlo reemplaza el proyecto actual y re-muestrea si el otro dispositivo usaba otra frecuencia.
+  - Un archivo que no es de Onda muestra "Este archivo no es un respaldo de Onda".
+
+### Verificación automática
+
+- Tests unitarios:
+  - cada tipo de SFX tiene el largo correcto, suena, no da NaN y su pico sigue la intensidad;
+  - el beep es de 1 kHz y a +12 st pasa a 2 kHz;
+  - mismo resultado con la misma semilla;
+  - marcadores;
+  - WAV flotante de ida y vuelta exacto;
+  - respaldo con video de ida y vuelta, leído en trozos arbitrarios.
+- e2e:
+  - el SFX suena justo en el cursor y no antes;
+  - la biblioteca sobrevive a "Nuevo";
+  - marcadores con teclado y recarga;
+  - el video avanza al reproducir y vuelve al cursor;
+  - el respaldo se abre con 2 pistas, marcador, reverb y video, y su mezcla tiene el mismo largo y nivel que antes.
+- El video de prueba es WebM (VP9 + Opus, `tests/e2e/fixtures/clip.webm`): el Chromium de Playwright no trae H.264/AAC.
+  **MP4/MOV hay que probarlos en el iPhone.**
+
+### Limitaciones conocidas
+
+- El respaldo se arma entero en memoria antes de guardarlo (unos 230 MB por cada 10 min de audio estéreo, más el
+  video). En el iPhone, un proyecto muy largo con video podría no alcanzar.
+- La biblioteca no va dentro del respaldo (es del dispositivo, no del proyecto).
+- Los SFX de la biblioteca se agregan con "＋ al cursor"; no se pueden arrastrar a la pista.
 
 ## Bloque B — Efectos y automatización (2.4, 2.5) ✅ publicado
 

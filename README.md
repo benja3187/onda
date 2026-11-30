@@ -56,6 +56,11 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 - **Automatización**: 〽 en una pista (o junto a un parámetro de efecto). Toca para agregar puntos, arrástralos para
   moverlos y mantén presionado uno para borrarlo.
 - **Tempo** (panel del clip): cambia la velocidad sin cambiar el tono.
+- **SFX**: genera whoosh, riser, impacto, glitch, pop, swoosh o beep y agrégalo al cursor (pista SFX), o usa tu
+  **biblioteca** (importa sonidos, etiquétalos y búscalos; se conserva entre proyectos).
+- **Marcadores**: ◆ o la tecla M agregan uno en el cursor; ◀◆ ◆▶ (o `[` `]`) saltan entre ellos.
+- **🎬 Video de referencia**: su audio va a una pista y el video se ve arriba, sincronizado.
+- **📦 Respaldo .onda.zip**: guarda TODO el proyecto (sin pérdida) para pasarlo entre el iPhone y el PC; 📂 lo abre.
 - **Exportar** guarda la mezcla de todas las pistas (con la cola de reverb/delay al final).
 - **Exportar**: muestra el progreso y se puede cancelar. En iPhone, al terminar toca **Guardar / Compartir** →
   "Guardar en Archivos".
@@ -73,3 +78,5 @@ Si no suena, revisa el interruptor de silencio del iPhone.
 | Ctrl + rueda | Zoom |
 | Shift + rueda | Desplazar |
 | Esc | Quitar selección |
+| M | Marcador en el cursor |
+| [ / ] | Marcador anterior / siguiente |

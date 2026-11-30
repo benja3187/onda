@@ -7,8 +7,8 @@ Restricciones: **costo cero** y **sin servidor**. Todo corre en el dispositivo; 
 
 Responde y comenta el código en **español**.
 
-**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fase 2 en curso, en 3 bloques (ver `docs/REVISION_FASE2.md`):
-A (multipista + mezclador) ✅ · B (efectos + automatización) ✅ · C (SFX, video, marcadores, .onda.zip).
+**Hoja de ruta:** sigue `PLAN_MAESTRO.md` fase por fase. Fase 2 completa en el PC (ver `docs/REVISION_FASE2.md`;
+falta el criterio de aceptación en el iPhone). Lo siguiente es la *Fase 3 — Estación PC*.
 Tono: Signalsmith Stretch (MIT) en tiempo real; tempo como acción sobre el clip (cambia su largo).
 
 ## Arquitectura
@@ -22,7 +22,9 @@ onda/
 │  │  ├─ schedule.ts    Qué clips suenan desde el cursor y cómo se programan sus fades
 │  │  ├─ effects.ts     Catálogo de efectos (parámetros, presets) + DSP puro (distorsión, reverb, puerta)
 │  │  ├─ automation.ts  Curvas de automatización: valores, eventos, edición de puntos
-│  │  └─ render.ts      Render de un rango de pista (para "Procesar")
+│  │  ├─ render.ts      Render de un rango de pista (para "Procesar")
+│  │  ├─ sfx.ts         Generador de SFX por síntesis (determinista)
+│  │  └─ backup.ts      Respaldo .onda.zip (fflate por partes, WAV float 32)
 │  ├─ audio/
 │  │  ├─ timeline.ts    Formato v1 (segmentos): solo para migrar; `newId`
 │  │  ├─ sources.ts     Audios originales (una copia, dentro de su AudioBuffer) y caché de picos
@@ -39,10 +41,12 @@ onda/
 │  │  └─ formats.ts     Mensajes claros cuando un formato no se puede leer
 │  ├─ state/
 │  │  ├─ history.ts     Reducer del editor + deshacer/rehacer del proyecto (preview/commit, límite de memoria)
-│  │  └─ persist.ts     Guardado local en IndexedDB (idb-keyval), audio en trozos de 4 MB, re-muestreo al abrir
-│  ├─ components/      Timeline (multipista, gestos, automatización), Mixer, ClipSheet, EffectsPanel
+│  │  └─ persist.ts     IndexedDB: proyecto, audio en trozos de 4 MB, re-muestreo al abrir,
+│  │                    biblioteca de SFX ("lib:", sobrevive a Nuevo), video ("video:", Blob)
+│  ├─ components/      Timeline (multipista, gestos, automatización), Mixer, ClipSheet, EffectsPanel,
+│  │                    SfxPanel, MarkersPanel, VideoView
 │  └─ App.tsx          UI y acciones de edición
-├─ tests/e2e/          Prueba de humo con Playwright
+├─ tests/e2e/          Pruebas e2e con Playwright (miden el audio exportado); fixtures/clip.webm
 ├─ docs/               Revisiones de cada fase
 ├─ estacion/            (Fase 3) Estación PC en Python: yt-dlp + separación de stems con CUDA
 └─ .github/workflows/deploy.yml  Publica en GitHub Pages en cada push a main
@@ -65,7 +69,7 @@ onda/
       invertir, exportar WAV/MP3, autoguardado, PWA instalable y offline.
 - [x] **Fase 1R — Revisión**: compartir en iPhone, re-muestreo, limpieza de huérfanos, errores de espacio, Web Worker,
       caché de picos, mensajes de formato, ESLint/Prettier, e2e. Pendiente: prueba manual en iPhone.
-- [ ] **Fase 2 — Edición pro** (Bloque A ✅ multipista y mezclador; Bloque B ✅ efectos y automatización): multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
+- [x] **Fase 2 — Edición pro** (falta la prueba de aceptación en el iPhone): multipista (pistas con clips movibles), mezclador (volumen, paneo, mute/solo),
       efectos en tiempo real (EQ, compresor, reverb, delay, pitch/tempo, filtros, distorsión, gate),
       automatización, biblioteca de SFX + generador (whoosh, riser, impacto, glitch),
       video de referencia sincronizado, marcadores, exportar/importar proyecto como .zip.
